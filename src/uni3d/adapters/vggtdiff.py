@@ -60,10 +60,14 @@ class OmegaGeometryEncoder(nn.Module):
     axes = Axes(layout=Layout.GRID_CHANNEL_COND, patch_stride=16,
                 patchify="backbone", varlen=True, camera_path="channel")
 
-    def __init__(self, checkpoint: str, device: str = "cuda",
-                 layer_index: int = 23, image_resolution: int = 512):
+    def __init__(self, checkpoint: str = "", device: str = "cuda",
+                 layer_index: int = 23, image_resolution: int = 512,
+                 default_checkpoint: bool = True):
         super().__init__()
         _ensure()
+        paths.add_pkg("vggt_omega")      # VGGT-Diff imports but does not vendor it
+        if default_checkpoint and not checkpoint:
+            checkpoint = str(paths.WEIGHTS["vggt_omega"])
         from vggtdiff.omega import OmegaRuntime
 
         self.runtime = OmegaRuntime(checkpoint_path=checkpoint, device=device,
@@ -92,21 +96,28 @@ class OmegaGeometryEncoder(nn.Module):
         raw_K = cams.K[0].detach().float()
         out = self.runtime(pil, raw_w2c=raw_w2c, raw_intrinsics=raw_K,
                            num_output_frames=V)
-        tok = out["omega_tokens"]                     # [1, P, 2048]
-        P = tok.shape[1]
+        # `omega_tokens` is `tokens[0]`, i.e. [V, P, 2048] — batch is squeezed
+        # because OmegaRuntime is batch-1. Do not assume a leading batch axis.
+        tok = out["omega_tokens"]
+        if tok.ndim != 3:
+            raise ValueError(f"omega_tokens must be [V,P,D], got {tuple(tok.shape)}")
+        tv, P, D = tok.shape
+        if tv != V:
+            raise ValueError(f"omega_tokens views {tv} != images {V}")
         H, W = cams.image_hw
         # Omega resizes to `image_resolution` (default 512) before its aggregator,
         # so P is ~(512/16)**2 = 1024 tokens per view and is INDEPENDENT of the
         # input image size. Dividing the original H,W by stride is therefore
         # wrong by construction; factor P against the aspect ratio instead.
         gh, gw = _factor(P, W / H)
-        D = tok.shape[-1]
         feats = FeatureBundle(
-            tokens=tok.view(1, 1, P, D).expand(1, V, P, D).contiguous(),
+            tokens=tok.unsqueeze(0).contiguous(),      # [1, V, P, D]
             grid_hw=(gh, gw),
             axes=self.axes,
-            pts3d=out["omega_xyz"].view(V, gh, gw, 3).permute(3, 0, 1, 2)
-                  .unsqueeze(0).contiguous(),        # [1,V,3,gh,gw]
+            # omega_xyz is [V, P, 3] -> [V,gh,gw,3] -> [1, V, 3, gh, gw].
+            # Permute order is (V, xyz, h, w): channel axis must land at dim 2.
+            pts3d=out["omega_xyz"].view(V, gh, gw, 3).permute(0, 3, 1, 2)
+                  .unsqueeze(0).contiguous(),
             conf=out["omega_confidence"].view(V, 1, gh, gw).unsqueeze(0),
         ).validate()
         priors = OmegaPriors(

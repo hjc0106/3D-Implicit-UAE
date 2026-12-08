@@ -60,7 +60,7 @@ class Report:
 
 def make_cameras(B: int = 1, V: int = 4, H: int = 224, W: int = 224,
                  frame: CameraFrame = CameraFrame.PASSTHROUGH,
-                 device: str = "cpu") -> Cameras:
+                 device: str | torch.device = "cpu") -> Cameras:
     """Synthetic cameras: a ring of views looking at the origin."""
     import math
 
@@ -171,7 +171,7 @@ def probe_threedrae(r: Report, device: str = "cpu") -> None:
         return
 
     B, V, H, W = 1, 4, 224, 224
-    cams = make_cameras(B, V, H, W)
+    cams = make_cameras(B, V, H, W, device=device)
     P = (H // 14) * (W // 14)
 
     try:
@@ -181,8 +181,8 @@ def probe_threedrae(r: Report, device: str = "cpu") -> None:
         r.check("3drae: LatentFuseNeck constructs", False, repr(e))
         return
 
-    feats = FeatureBundle(tokens=torch.randn(B, V, P, 768), grid_hw=(H // 14, W // 14),
-                          axes=comp.axes)
+    feats = FeatureBundle(tokens=torch.randn(B, V, P, 768, device=device),
+                          grid_hw=(H // 14, W // 14), axes=comp.axes)
     try:
         z = comp.encode(feats, cams)
         r.check("3drae: neck -> [B,1024,768] regardless of V",
@@ -192,9 +192,9 @@ def probe_threedrae(r: Report, device: str = "cpu") -> None:
         return
 
     # fixed-length must be *independent* of view count
-    feats8 = FeatureBundle(tokens=torch.randn(B, 8, P, 768), grid_hw=(H // 14, W // 14),
-                           axes=comp.axes)
-    z8 = comp.encode(feats8, make_cameras(B, 8, H, W))
+    feats8 = FeatureBundle(tokens=torch.randn(B, 8, P, 768, device=device),
+                           grid_hw=(H // 14, W // 14), axes=comp.axes)
+    z8 = comp.encode(feats8, make_cameras(B, 8, H, W, device=device))
     r.check("3drae: token count invariant to V (4 vs 8 views)",
             z8.x.shape[1] == z.x.shape[1] == 1024, f"{z8.x.shape[1]} vs {z.x.shape[1]}")
 
@@ -213,7 +213,7 @@ def probe_threedrae(r: Report, device: str = "cpu") -> None:
 
     # the hard wall: non-1024 token count must raise, not silently broadcast
     try:
-        bad = LatentBundle(x=torch.randn(B, 896, 768), axes=comp.axes)
+        bad = LatentBundle(x=torch.randn(B, 896, 768, device=device), axes=comp.axes)
         dit(bad, t, cond)
         r.check("3drae: 3DDiT rejects wrong token count", False, "no error raised")
     except ValueError as e:
@@ -233,9 +233,9 @@ def probe_cross_repo_splice(r: Report, device: str = "cpu") -> None:
                                     depth=2).to(device)
         B, V, H, W = 1, 4, 224, 224
         P = (H // 16) ** 2
-        feats = FeatureBundle(tokens=torch.randn(B, V, P, 2048), grid_hw=(H // 16, W // 16),
-                              axes=comp.axes)
-        cams = make_cameras(B, V, H, W)
+        feats = FeatureBundle(tokens=torch.randn(B, V, P, 2048, device=device),
+                              grid_hw=(H // 16, W // 16), axes=comp.axes)
+        cams = make_cameras(B, V, H, W, device=device)
         z = comp.encode(feats, cams)
         r.check("splice A: 2048-d patch-16 features -> 768-d latent (neck p=16)",
                 tuple(z.x.shape) == (B, 1024, 768), str(tuple(z.x.shape)))
@@ -438,6 +438,54 @@ def probe_omega_token_count(r: Report) -> None:
             n2 != 1024, f"{n2} != 1024")
 
 
+def probe_omega_real_weights(r: Report, device: str = "cuda") -> None:
+    """Real VGGT-Omega forward. Skipped (and reported) when weights/GPU absent.
+
+    This is the first probe that exercises actual weights, and it settled two
+    things no amount of shape arithmetic could:
+      - `omega_tokens` is [V, P, D] with the batch axis already squeezed
+      - P = 1024 for any input size, because Omega resizes to 512 first
+    """
+    from uni3d import paths
+
+    ckpt = paths.WEIGHTS["vggt_omega"]
+    pkg = paths.EXTERNAL_PKGS["vggt_omega"]
+    if not ckpt.is_file() or not pkg.is_dir():
+        r.check("omega-real: weights available", False,
+                f"missing {ckpt} or {pkg}")
+        return
+    if device == "cpu":
+        r.check("omega-real: needs cuda (skipped on cpu)", True, "skipped")
+        return
+
+    import math
+    from uni3d.adapters.vggtdiff import OmegaGeometryEncoder
+
+    enc = OmegaGeometryEncoder(device=device)
+    B, V, H, W = 1, 4, 224, 224
+    c2w = torch.eye(4).repeat(B, V, 1, 1)
+    for v in range(V):
+        a = 2 * math.pi * v / V
+        c2w[0, v, 0, 3] = 2.0 * math.cos(a)
+        c2w[0, v, 2, 3] = 2.0 * math.sin(a)
+    K = torch.tensor([[156., 0, 112.], [0, 156., 112.], [0, 0, 1]]).repeat(B, V, 1, 1)
+    cams = Cameras(c2w=c2w, K=K, image_hw=(H, W)).validate()
+
+    feats, pri = enc(torch.rand(B, V, 3, H, W), cams)
+    r.check("omega-real: omega_tokens is [V,P,2048]",
+            tuple(pri.tokens.shape) == (V, 1024, 2048), str(tuple(pri.tokens.shape)))
+    r.check("omega-real: P=1024 regardless of 224 input",
+            feats.grid_hw == (32, 32), str(feats.grid_hw))
+    r.check("omega-real: FeatureBundle exposes [1,V,3,h,w] pointmap",
+            tuple(feats.pts3d.shape) == (1, V, 3, 32, 32), str(tuple(feats.pts3d.shape)))
+    r.check("omega-real: Omega cannot be differentiated through",
+            not feats.tokens.requires_grad and not pri.xyz.requires_grad,
+            "tokens/xyz are detached — pointmaps are supervision only")
+    r.check("omega-real: Umeyama-aligned w2c is finite",
+            bool(torch.isfinite(pri.target_w2c).all()),
+            str(pri.target_w2c[0, :3, 3].tolist()))
+
+
 def probe_omega_budget(r: Report) -> None:
     """The 452-channel decomposition must add up. Pure arithmetic, always runs."""
     from uni3d.adapters.vggtdiff import (
@@ -487,6 +535,7 @@ def main(device: str = "cpu", verbose: bool = True) -> int:
     probe_oneworld(r)
     probe_param_axis(r)
     probe_vggt_channels(r)
+    probe_omega_real_weights(r, device)
     probe_omega_token_count(r)
     probe_omega_budget(r)
     probe_omega_adapter(r)

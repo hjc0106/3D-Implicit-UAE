@@ -26,6 +26,19 @@ IMPORT_PATHS = {
     "vggtdiff": [CODES / "VGGT-Diff"],
 }
 
+# Third-party packages that VGGT-Diff imports but does not vendor.
+# `vggt_omega` is Meta's model code; the checkpoint alone is not enough.
+EXTERNAL_PKGS = {
+    "vggt_omega": Path("/datacc05/yangchao/vwm/vggt-omega"),
+}
+
+# Weight files that exist on this machine, keyed by role.
+WEIGHTS = {
+    "vggt_omega": Path("/datacc05/hongjiacheng/vggt-omega-hub/vggt_omega_1b_512.pt"),
+    "dinov2_base": Path("/home/hongjiacheng/codes/3DRAE/checkpoints/backbones/"
+                        "dinov2-with-registers-base"),
+}
+
 
 def add(which: str) -> None:
     if which not in IMPORT_PATHS:
@@ -36,6 +49,17 @@ def add(which: str) -> None:
         s = str(p)
         if s not in sys.path:
             sys.path.insert(0, s)
+
+
+def add_pkg(name: str) -> None:
+    """Add a non-vendored third-party package root (e.g. vggt_omega)."""
+    if name not in EXTERNAL_PKGS:
+        raise KeyError(f"unknown external package {name!r}; have {sorted(EXTERNAL_PKGS)}")
+    p = EXTERNAL_PKGS[name]
+    if not p.is_dir():
+        raise FileNotFoundError(f"{name}: missing at {p}")
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
 
 
 def add_all() -> None:

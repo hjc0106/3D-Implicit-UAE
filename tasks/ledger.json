@@ -36,9 +36,10 @@
     {
       "id": "M2",
       "title": "Omega → 3DDiT 真实链路（示例 A）",
-      "status": "blocked",
-      "blocked_by": "需要 VGGT-Omega checkpoint 与 DINOv2 权重；需确认 Omega 输出 P 与 patch 16 的网格对齐",
-      "acceptance": "随机张量下全链路前向形状正确；真实权重下 stage2 小步数训练可运行且 loss 下降"
+      "status": "todo",
+      "blocked_by": "",
+      "acceptance": "随机张量下 Omega->neck->3DDiT 全链路前向通过；真实 Omega 权重下 same；训练不在本里程碑范围",
+      "notes": "VGGT-Omega 权重与模型代码已就位并通过真实前向（CUDA, 4 视角 224x224 -> tokens [4,1024,2048], grid 32x32, pts3d [1,4,3,32,32]）。剩余阻塞只剩 DINOv2 侧不需要权重即可跑（random 权重也可验证形状），真实训练仍需要 3DRAE stage2 checkpoint 做对比基线（可选）。"
     },
     {
       "id": "M3",
