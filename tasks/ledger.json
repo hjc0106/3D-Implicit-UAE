@@ -1,0 +1,90 @@
+{
+  "project": "3D-Implicit-Unified",
+  "updated": "2026-12-08",
+  "gate": {
+    "command": "PYTHONPATH=/home/hongjiacheng/codes/3DRAE/src:/home/hongjiacheng/codes/VGGT-Diff:$PWD/src /home/hongjiacheng/codes/3DRAE/.venv/bin/python tests/verify_shapes.py",
+    "must_pass": "all probes green",
+    "readonly_guard": "git -C /home/hongjiacheng/codes/{3DRAE,OneWorld,VGGT-Diff} status --porcelain must be empty"
+  },
+  "milestones": [
+    {
+      "id": "M0",
+      "title": "契约层 + 形状验证 harness",
+      "status": "done",
+      "acceptance": "verify_shapes.py 全绿；四个 bundle + 五接口 + 四条契约轴均被正向探针覆盖",
+      "artifacts": [
+        "src/uni3d/contracts/bundles.py",
+        "src/uni3d/contracts/cameras.py",
+        "src/uni3d/contracts/interfaces.py",
+        "tests/verify_shapes.py"
+      ],
+      "result": "30/30 probes passed"
+    },
+    {
+      "id": "M1",
+      "title": "三仓适配器薄层",
+      "status": "done",
+      "acceptance": "每个仓库至少一个 GeometryEncoder/LatentCompressor/Denoiser 可实例化并通过探针；外部仓库零改动",
+      "artifacts": [
+        "src/uni3d/adapters/threedrae.py",
+        "src/uni3d/adapters/oneworld.py",
+        "src/uni3d/adapters/vggtdiff.py"
+      ],
+      "notes": "oneworld.rae.model 导入 oneworld.rae.dpt -> vggt，而 OneWorld 未随仓发布 third_party/vggt，故 RAELatentEncoder 在本机不可导入。已改为校验 rae.json 契约 + frame guard，未用 stub 伪造。",
+      "result": "3DRAE 全链路可跑; OneWorld 缺 third_party/vggt; VGGT 通道契约已断言"
+    },
+    {
+      "id": "M2",
+      "title": "Omega → 3DDiT 真实链路（示例 A）",
+      "status": "blocked",
+      "blocked_by": "需要 VGGT-Omega checkpoint 与 DINOv2 权重；需确认 Omega 输出 P 与 patch 16 的网格对齐",
+      "acceptance": "随机张量下全链路前向形状正确；真实权重下 stage2 小步数训练可运行且 loss 下降"
+    },
+    {
+      "id": "M3",
+      "title": "Objective 三层拆分",
+      "status": "todo",
+      "acceptance": "L_latent / L_structure / L_appearance 可独立替换；换 renderer 只影响 L_appearance"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "为 OneWorld 适配器补形状探针（不加载权重，用随机张量 + mock pi3x）",
+      "owner": "engineer",
+      "status": "done",
+      "acceptance": "新增探针断言：RAELatentEncoder 输出 [B,V,1056,h,w]；相机 frame 非 REFERENCE_RELATIVE_MAXABS 时报错",
+      "result": "50/50 probes; 由主会话执行（Sonnet 通道故障降级）"
+    },
+    {
+      "id": "T02",
+      "title": "为 VGGT-Diff 通道预算补端到端探针",
+      "owner": "engineer",
+      "status": "done",
+      "acceptance": "断言 452 通道拼接顺序与 shape；断言 in_dim != 452 时 VGGTDiffDenoiser 报错",
+      "result": "50/50 probes; 由主会话执行（Sonnet 通道故障降级）"
+    },
+    {
+      "id": "T03",
+      "title": "核实 Omega 输出 token 网格与输出分辨率的关系",
+      "owner": "researcher",
+      "status": "done",
+      "acceptance": "给出 file:line 证据说明 P 如何由 image_resolution 与 patch_size 决定；指出 224 输入下 P 的实际值",
+      "result": "Omega 先把输入 resize 到 image_resolution=512，token 数 ≈(512/16)^2=1024/视角，与原图尺寸无关；离方形取整会漂移(2:1 -> 45x23=1035)。据此修正 OmegaGeometryEncoder：必须 factor(P, aspect) 而非 H//stride。证据 vggtdiff/omega.py:131-136 与 vggt_omega/utils/load_fn.py:85-91"
+    },
+    {
+      "id": "T04",
+      "title": "在 OneWorld 仓内定位或声明 third_party/vggt 依赖，使 rae.model 可导入",
+      "owner": "researcher",
+      "status": "todo",
+      "acceptance": "给出 vggt 包的最低可用来源（pip 名/commit/本地路径）与 docstring 证据；不改外部仓"
+    },
+    {
+      "id": "T05",
+      "title": "为 Omega 不可反传一事落一个显式契约（pointmap 只作监督）",
+      "owner": "engineer",
+      "status": "todo",
+      "acceptance": "OmegaGeometryEncoder 标注 requires_grad=False 并在 CondBundle 路径上断言无梯度；新增反向探针"
+    }
+  ]
+}
