@@ -38,6 +38,101 @@ def _ensure() -> None:
     paths.add("vggtdiff")
 
 
+# ---- the Omega handoff (T06) -------------------------------------------------
+#
+# `OmegaRuntime.forward` is decorated `@torch.inference_mode()`
+# (VGGT-Diff vggtdiff/omega.py:201), so *every* tensor it returns is an
+# **inference tensor**. Any later op that needs to save it for backward raises
+# `RuntimeError: Inference tensors cannot be saved for backward`. That includes
+# the very first Linear in 3DRAE's neck (`latent_fuse.py:91`).
+#
+# The trap: a `clone()` *issued inside inference mode* is still an inference
+# tensor, so the obvious `tok.clone()` silently changes nothing. The clone has
+# to be made with inference mode switched off. `detach().clone()` under
+# `torch.inference_mode(False)` is the only spelling that works, and it is
+# verified (`is_inference()` is asserted below rather than assumed).
+
+def _plain(tensor: torch.Tensor, seam: str) -> torch.Tensor:
+    """Inference tensor -> normal (non-inference, detached) tensor.
+
+    Raises `RuntimeError` if the conversion fails; the whole point of this
+    function is that the failure must never reach the neck silently.
+    """
+    if not isinstance(tensor, torch.Tensor):
+        raise TypeError(f"[{seam}] expected a tensor, got {type(tensor).__name__}")
+    with torch.inference_mode(False):
+        out = tensor.detach().clone()
+    if out.is_inference():
+        raise RuntimeError(
+            f"[{seam}] clone is still an inference tensor. It was made inside an "
+            f"ambient inference_mode scope; clone under torch.inference_mode(False)."
+        )
+    if out.requires_grad:
+        raise RuntimeError(f"[{seam}] handoff tensor must be detached, got requires_grad")
+    return out
+
+
+# Keys `OmegaRuntime.forward` promises. A missing key is a contract break, not a
+# KeyError to discover three frames later.
+OMEGA_OUT_KEYS = ("omega_tokens", "omega_xyz", "omega_confidence",
+                  "omega_target_w2c", "omega_target_intrinsics")
+
+# DINOv2's stride, which is also the default 3DRAE neck patch size. Named only so
+# the resolution guard can *demonstrate* the silent collision below; the guard
+# itself does not depend on it.
+_DOC_TRAP_NECK_STRIDE = 14
+
+
+def _plain_omega_output(out: dict) -> dict:
+    """Normalize every tensor in an `OmegaRuntime.forward` dict in one place."""
+    missing = [k for k in OMEGA_OUT_KEYS if k not in out]
+    if missing:
+        raise ValueError(
+            f"[omega] OmegaRuntime.forward is missing {missing}; got {sorted(out)}. "
+            f"VGGT-Diff changed its output contract — read vggtdiff/omega.py."
+        )
+    return {k: _plain(out[k], f"omega:{k}") for k in OMEGA_OUT_KEYS}
+
+
+def assert_omega_resolution(cams: Cameras, image_resolution: int) -> None:
+    """Omega path guard: `cams.image_hw` must be the resolution Omega tokenizes at.
+
+    Omega resizes every view to `image_resolution` *before* its aggregator, so
+    its token grid is always `(image_resolution // 16)**2`, independent of the
+    input image. The rays handed to the neck, however, are generated on
+    `cams.image_hw`. If the two disagree the token *count* can still match by
+    coincidence — at 448 square with a patch-14 neck, `448//14 == 32` and
+    `32*32 == 1024 == P` — and the shape checks pass while the ray grid is
+    scaled for the wrong image. So this is a resolution equality check, not a
+    token-count check.
+    """
+    want = (int(image_resolution), int(image_resolution))
+    got = tuple(int(v) for v in cams.image_hw)
+    if got != want:
+        # The coincidence that makes this a *hard* guard rather than a hint:
+        # at 448 square a patch-14 neck re-embeds 448//14 == 32 -> 32*32 == 1024
+        # pose tokens, which is exactly Omega's P at 512. The neck then adds
+        # encoder tokens to ray tokens of the same count, both shape checks
+        # pass, and only the ray *scale* is wrong — silently.
+        coincident = ((got[0] // _DOC_TRAP_NECK_STRIDE)
+                      * (got[1] // _DOC_TRAP_NECK_STRIDE)
+                      == (int(image_resolution) // 16) ** 2)
+        raise ValueError(
+            f"[omega] cams.image_hw={got} but Omega takes its tokens at {want} "
+            f"(image_resolution={image_resolution}). Omega resizes to {want} "
+            f"before its aggregator, giving a fixed token grid, while the neck "
+            f"builds its ray grid on cams.image_hw={got}; the rays are then "
+            f"scaled for the wrong image and only the token *count* is checked"
+            + (" — and here the counts match exactly (a "
+               f"patch-{_DOC_TRAP_NECK_STRIDE} neck on "
+               f"{got[0]} gives {got[0] // _DOC_TRAP_NECK_STRIDE}x"
+               f"{got[1] // _DOC_TRAP_NECK_STRIDE} = "
+               f"{(got[0] // _DOC_TRAP_NECK_STRIDE) * (got[1] // _DOC_TRAP_NECK_STRIDE)}"
+               f" = Omega's P), so nothing downstream would raise" if coincident else "")
+            + f". Rebuild the Cameras with image_hw={want} for the Omega path."
+        )
+
+
 @dataclass
 class OmegaPriors:
     """What Omega gives for free. Reusable as supervision without any decoder."""
@@ -76,6 +171,10 @@ class OmegaGeometryEncoder(nn.Module):
         self.out_dim = 2048
         self.patch_stride = 16
         self.layer_index = layer_index
+        # The resolution Omega tokenizes at. This is a *contract* of the seam,
+        # not a convenience default: the neck's ray grid must be built at exactly
+        # this size (see `assert_omega_resolution`).
+        self.image_resolution = int(image_resolution)
 
     def __call__(self, images: torch.Tensor, cams: Cameras) -> tuple[FeatureBundle, OmegaPriors]:
         """OmegaRuntime takes `list[PIL.Image]` in, not tensors.
@@ -87,15 +186,22 @@ class OmegaGeometryEncoder(nn.Module):
 
         `cams` supplies the grid shape and (optionally) the target extrinsics for the
         Umeyama alignment; the returned frame is OMEGA_UMEYAMA_TO_INPUT.
+
+        Everything returned here is a **normal** tensor, not an inference tensor
+        (see `_plain`): the downstream neck must be able to save it for backward.
         """
         if cams.frame is CameraFrame.OMEGA_UMEYAMA_TO_INPUT:
             raise ValueError("cameras are already Omega-aligned; do not re-run Omega")
+        # The ray grid is built from `cams.image_hw` while the tokens come from
+        # an image resized to `image_resolution`. They must be the same image.
+        assert_omega_resolution(cams, self.image_resolution)
         pil = _to_pil_list(images)                    # [V] PIL, batch must be 1
         V = len(pil)
         raw_w2c = cams.w2c[0].detach().float()
         raw_K = cams.K[0].detach().float()
-        out = self.runtime(pil, raw_w2c=raw_w2c, raw_intrinsics=raw_K,
+        raw = self.runtime(pil, raw_w2c=raw_w2c, raw_intrinsics=raw_K,
                            num_output_frames=V)
+        out = _plain_omega_output(raw)                 # inference tensors -> plain
         # `omega_tokens` is `tokens[0]`, i.e. [V, P, 2048] — batch is squeezed
         # because OmegaRuntime is batch-1. Do not assume a leading batch axis.
         tok = out["omega_tokens"]
@@ -120,6 +226,11 @@ class OmegaGeometryEncoder(nn.Module):
                   .unsqueeze(0).contiguous(),
             conf=out["omega_confidence"].view(V, 1, gh, gw).unsqueeze(0),
         ).validate()
+        if feats.tokens.is_inference():
+            raise RuntimeError(
+                "[omega] FeatureBundle.tokens is an inference tensor after the "
+                "handoff; the neck would fail to save it for backward."
+            )
         priors = OmegaPriors(
             tokens=tok, xyz=out["omega_xyz"], confidence=out["omega_confidence"],
             target_w2c=out["omega_target_w2c"], target_K=out["omega_target_intrinsics"],

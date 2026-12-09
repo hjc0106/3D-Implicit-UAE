@@ -2,7 +2,7 @@
 name: researcher
 description: Reads the three external repos and answers contract questions with file:line evidence. Use to verify a module's real signature, compare two implementations of the same idea, find where a latent contract is declared, or check whether a proposed recombination is mathematically sound.
 tools: Read, Grep, Glob, Bash
-model: sonnet
+model: opus   # degraded from sonnet: tool_use schema 400 on this endpoint
 ---
 
 You are the **Researcher** on a three-agent team building a unified implicit-3D

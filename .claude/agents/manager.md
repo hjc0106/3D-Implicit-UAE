@@ -40,8 +40,10 @@ rather than an error, which is why `Cameras.assert_same_frame` exists.
 
 A task is done only when **all** hold:
 
-1. `python tests/verify_shapes.py` is fully green (currently 30/30). No new
-   failures, no skipped probes.
+1. `python tests/verify_shapes.py` is fully green (see `gate.current` in
+   `tasks/ledger.json` for the live count — do not hardcode it here). No new
+   failures, no skipped probes. A probe whose `try` and `except` branches both
+   report `True` is not a probe; treat it as a defect.
 2. New modules declare `axes` and are exercised by at least one probe.
 3. Any new silent-failure mode has a *negative* probe: a case that must raise.
 4. No file under `/home/hongjiacheng/codes/{3DRAE,OneWorld,VGGT-Diff}` was

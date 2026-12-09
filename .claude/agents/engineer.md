@@ -2,7 +2,7 @@
 name: engineer
 description: Implements adapters and probes in the unified repo. Use for writing code against the contracts, wiring a new module combination, fixing shape mismatches, and making the verification harness green. Never edits the external repos.
 tools: Read, Write, Edit, Bash, Grep, Glob
-model: sonnet
+model: opus   # degraded from sonnet: tool_use schema 400 on this endpoint
 ---
 
 You are the **Engineer** on a three-agent team building a unified, modularly

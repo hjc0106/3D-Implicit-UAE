@@ -4,7 +4,27 @@
   "gate": {
     "command": "PYTHONPATH=/home/hongjiacheng/codes/3DRAE/src:/home/hongjiacheng/codes/VGGT-Diff:$PWD/src /home/hongjiacheng/codes/3DRAE/.venv/bin/python tests/verify_shapes.py",
     "must_pass": "all probes green",
-    "readonly_guard": "git -C /home/hongjiacheng/codes/{3DRAE,OneWorld,VGGT-Diff} status --porcelain must be empty"
+    "current": {
+      "as_of": "2026-12-08",
+      "cpu": "100/100 passed（主会话独立复跑确认；含 2 条显式 skip 计为 OK，另有 splice C 恒真探针待 T11 修复，故有效断言约 97）",
+      "cuda": "123/123 passed（主会话独立复跑确认）"
+    },
+    "readonly_guard": "git -C /home/hongjiacheng/codes/{3DRAE,OneWorld,VGGT-Diff} status --porcelain must equal the recorded baseline (no *new* entries)",
+    "readonly_baseline": {
+      "recorded": "2026-12-08 by manager",
+      "why": "字面「必须为空」在项目开始前就已为假：项目首个文件写于 2026-12-08 15:17，而 OneWorld 的两处改动 mtime 为 2026-11-26 15:37/15:42（satellite/gaussian 尺度阈值研究），早于项目 12 天，非任何 agent 所为。规则意图是「agent 不得改动外部仓」，故改为基线比对，避免每次闸门都形式性失败而使规则失去意义。禁止 revert 或清理这些改动。",
+      "OneWorld": [
+        " M infer/infer.py  (mtime 2026-11-26 15:37, +80/-6)",
+        " M oneworld/rae/gaussian_adapter.py  (mtime 2026-11-26 15:42, +4/-2)",
+        "?? experiments/"
+      ],
+      "3DRAE": [
+        "?? checkpoints/",
+        "?? outputs/",
+        "?? **/__pycache__/"
+      ],
+      "VGGT-Diff": []
+    }
   },
   "milestones": [
     {
@@ -18,7 +38,8 @@
         "src/uni3d/contracts/interfaces.py",
         "tests/verify_shapes.py"
       ],
-      "result": "30/30 probes passed"
+      "result": "30/30 probes passed at M0 close (historical). 当前闸门计数见 gate.current",
+      "notes": "计数随时间增长，勿把 M0 的 30 当作现值。"
     },
     {
       "id": "M1",
@@ -30,22 +51,24 @@
         "src/uni3d/adapters/oneworld.py",
         "src/uni3d/adapters/vggtdiff.py"
       ],
-      "notes": "oneworld.rae.model 导入 oneworld.rae.dpt -> vggt，而 OneWorld 未随仓发布 third_party/vggt，故 RAELatentEncoder 在本机不可导入。已改为校验 rae.json 契约 + frame guard，未用 stub 伪造。",
-      "result": "3DRAE 全链路可跑; OneWorld 缺 third_party/vggt; VGGT 通道契约已断言"
+      "notes": "oneworld.rae.model 导入 oneworld.rae.dpt -> vggt，而 OneWorld 未随仓发布 third_party/vggt。此阻塞已由 T04 解除（本机 OneWorld/weights/VGGT-source 与 requirements.txt:16 钉的 commit 逐文件 SHA-256 全等）。M1 已升级：探针真实构造 RAELatentEncoder 并自证 1056=1024+32。",
+      "result": "3DRAE 全链路可跑; OneWorld 的 vggt 依赖已由 T04 解决（本条原始结论「缺 third_party/vggt」已过时）; VGGT 通道契约已断言"
     },
     {
       "id": "M2",
-      "title": "Omega → 3DDiT 真实链路（示例 A）",
-      "status": "todo",
+      "title": "示例 A 结构验证：Omega → LatentFuseNeck(2048→768, p16) → 3DDiT 的形状/梯度/确定性（显式不含模型可用性）",
+      "status": "done",
       "blocked_by": "",
-      "acceptance": "随机张量下 Omega->neck->3DDiT 全链路前向通过；真实 Omega 权重下 same；训练不在本里程碑范围",
-      "notes": "VGGT-Omega 权重与模型代码已就位并通过真实前向（CUDA, 4 视角 224x224 -> tokens [4,1024,2048], grid 32x32, pts3d [1,4,3,32,32]）。剩余阻塞只剩 DINOv2 侧不需要权重即可跑（random 权重也可验证形状），真实训练仍需要 3DRAE stage2 checkpoint 做对比基线（可选）。"
+      "acceptance": "images[1,V,3,512,512] -> Omega tokens[1,V,1024,2048] -> LatentFuseNeck(2048,768,p16) latent[1,1024,768] -> 3DDiT velocity[1,1024,768] 全链路 forward 通过且每道 seam 断言 shape；loss.backward() 后 neck 与 3DDiT 梯度非 None 且有限，Omega 无可训练梯度；同 seed 两次 velocity 逐元素相等；反向探针断言 neck p14 + 512 输入必须报错。训练不在本里程碑范围。关闭条件（manager 2026-12-08）：T07/T08/T09 全绿即关闭；result 必须原文写明「本里程碑只证明 splice 合法，不证明产出可用；neck 为随机初始化，latent 与 3DDiT 的训练分布不一致，velocity 按构造无意义」。",
+      "notes": "分辨率决定：全链路 512（Omega 原生分辨率），故 neck patch_size 必须是 16 而非 DINOv2 默认 14；3DDiT 保持 in_channels=768。计划前实测到的三个未列入原始风险清单的阻塞，已拆成 T06/T07（下列 (a)(b) 已由 2026-12-08 完成的 T06 解决，(c) 是 T08 的前置事实，非待修 bug）：(a) OmegaRuntime 在 torch.inference_mode() 内产出 inference tensor，直接喂给 neck 会 RuntimeError 'Inference tensors cannot be saved for backward'；(b) 3DRAE 适配器无 device 归属处理，cuda 模型 + cpu cams 在 latent_fuse.py:139 cat 处报错，且 Cameras 没有 .to()；(c) 3DDiT 的 final_layer 零初始化使 velocity 恒为 0，任何 loss 对 neck 的梯度也恒为 0，梯度断言在随机初始化下是空断言。实测真 3DDiT 权重（checkpoints/dino2/3ddit.safetensors, 3.3GB）梯度非零，可用于断言 2。另一处静默失败：448x448 + neck p14 会得到 32x32=1024 pose token，与 Omega 的 P=1024 完全吻合，从而通过 —— 故反向探针不能只测 512/p14。 manager 决定（2026-12-08）：本条以结构验证收尾，但该 neck 配置距任何已发布权重差两条轴而非一条 —— 实测三个 neck checkpoint 均为 in_dim=768 / p14 / latent_tokens∈{1024,256}（project.weight [768,768]、pose_img_embed.proj.weight [768,7,14,14]、latent_tokens [1,1024,768]），且 3DRAE src/stage1/rae_latent.py:48 用 self.encoder.hidden_size 覆盖配置里的默认 2048。故本条选用的 2048-in / p16 neck 无权重可用，且本机无 data/scannet（configs/training/dino2_stage1_scannet.yaml:32 指向的 data/ 不存在）。「可用性」问题不并入本里程碑，记录为 M3 之后的新问题（见 T13）。本里程碑真正的可复用产出是 T06/T09 的守卫集，而非这对 neck 参数。",
+      "result": "100/100 CPU、123/123 CUDA（主会话独立复跑确认）。T06–T09 全部 done。链路成立：Omega images[1,V,3,512,512] → tokens[1,V,1024,2048] → LatentFuseNeck(2048→768,p16) latent[1,1024,768] → 3DDiT velocity[1,1024,768]，每道 seam 逐条断言。梯度隔离成立：Omega 1333 个参数 0 个 requires_grad、0 个有 .grad；neck 与 3DDiT 梯度非 None、有限、范数>0（且先断言零初始化死区再打破，避免空断言）。同 seed 两次 forward torch.equal，不同 seed 必须不同。四类静默失败均已由反向探针钉死，其中 448×448 + neck p14 先被证明能产出形状完整的 latent、再由 T06 分辨率守卫拒绝。\n【关闭声明】本里程碑只证明 splice 合法，不证明产出可用；neck 为随机初始化，latent 与 3DDiT 的训练分布不一致，velocity 按构造无意义。本机不存在 in_dim=2048/p16 的 neck 权重（已发布的三个 neck 全是 in_dim=768/p14/1024-token），可用性问题见 T13（blocked）。"
     },
     {
       "id": "M3",
       "title": "Objective 三层拆分",
       "status": "todo",
-      "acceptance": "L_latent / L_structure / L_appearance 可独立替换；换 renderer 只影响 L_appearance"
+      "acceptance": "L_latent / L_structure / L_appearance 可独立替换；换 renderer 只影响 L_appearance。附加（manager 2026-12-08）：(1) L_structure 以 **correspondence 形式**为首选实现（跨编码器按构造存活，无需任何度量规范），点图残差形式为次选且必须默认 scale_invariant=True；(2) L_structure 不得从 shape 猜点图网格，必须经 T10 的 resolve_pts_grid 派生并断言；(3) 跨规范相减（frame 或 gauge 不一致）必须 raise，不得广播或隐式归一化；(4) 每条 loss 至少 1 正 1 负探针。",
+      "notes": "2026-12-08 researcher 已定源：L_structure 消费**解码后的 pointmap**（DecodedScene.pts3d），不消费 OneWorld 1056 通道 latent 的 [0:1024] 切片。理由四条，每条独立成立：(1) OneWorld 的 [:, :1024] 从不进任何 loss —— train_dit.py:882 只喂 :992 的日志字典，真正的 loss 在 :886 `squared_error.mean(dim=(1,2,3,4))`，对全部 1056 通道取均值，无权重无 mask；(2) 那 1024 通道按来源是 Pi3 ViT 第 17 块隐状态（rae.json:89-91 stock_pi3_z18），要再跑 18 个 block + point_decoder + `xy*z`（encoder.py:256/321/329）才成为米制点，OneWorld 自己的解码路径也是把它当**输入**而非输出（model_base.py:339/341）；(3) 三仓真正的几何监督全部落在解码量上：OneWorld 走 3DGS render、3DRAE 的 point decoder 在 stage1/stage2 都硬 raise 且不参与 loss 且 ScanNet 格式无深度、VGGT-Diff 的 point_track_consistency 用 omega_xyz 只作索引，目标是 residual 之差（omega_geometry.py:517），对参数化不变；(4) 把 latent 监督拆成『几何通道』只会**收窄** loss，不会聚焦。接口后果两条：(a) DecodedScene 必须携带 frame+scale 元数据 —— 三仓规范不同（OneWorld mean-baseline、3DRAE 随机 scale_augmentation 0.5~2.0、VGGT-Diff per-scene similarity），裸 ‖p̂−p‖ 跨仓会静默比较不同单位，默认应开 scale_invariant 或在 extras 里放 (c2w_ref, scale)；(b) 移植时优先采用 correspondence 形式，它无需任何度量规范，是换编码器后唯一按构造存活的结构 loss。未决：DecodedScene.pts3d 是像素分辨率而 FeatureBundle 是 patch 网格 [B,V,3,gh,gw]，L_structure 必须显式声明在哪个网格上算，否则两者不可比。 manager 已复核该裁定的关键证据并采纳：train_dit.py:882 的 geometry_per_scene 仅进 :992 日志字典（.detach()），真正 loss 在 :886 对全 1056 通道取均值，故「[0:1024] 通道切片」不是 L_structure 的来源。网格歧义与 gauge 轴已由收窄版 T10 处理，不再是未决问题。"
     }
   ],
   "tasks": [
@@ -77,15 +100,141 @@
       "id": "T04",
       "title": "在 OneWorld 仓内定位或声明 third_party/vggt 依赖，使 rae.model 可导入",
       "owner": "researcher",
-      "status": "todo",
-      "acceptance": "给出 vggt 包的最低可用来源（pip 名/commit/本地路径）与 docstring 证据；不改外部仓"
+      "status": "done",
+      "acceptance": "给出 vggt 包的最低可用来源（pip 名/commit/本地路径）与 docstring 证据；不改外部仓",
+      "result": "vggt 无需下载：本机已存在 byte-identical 副本 /home/hongjiacheng/codes/OneWorld/weights/VGGT-source（git-ignored，SHA-256 与 requirements.txt:16 钉的 facebookresearch/vggt@a288dd0f 四个文件全等）。已加入 paths.EXTERNAL_PKGS['vggt']，并在 OneWorldRAECompressor.__init__ 调 add_pkg（不放 _ensure()，否则 Pi3-only 路径在无该树的机器上会一起挂）。传递闭包仅 4 个模块（dpt_head/heads.utils/head_act/utils.rotation），无额外三方依赖。M1 欠账已还：探针现在真实构造 RAELatentEncoder（stub Pi3, 36 blocks）并自证 1056=1024+32，另断言 35-block 必须 raise。62/62 CPU、76/76 CUDA。"
     },
     {
       "id": "T05",
       "title": "为 Omega 不可反传一事落一个显式契约（pointmap 只作监督）",
       "owner": "engineer",
       "status": "todo",
-      "acceptance": "OmegaGeometryEncoder 标注 requires_grad=False 并在 CondBundle 路径上断言无梯度；新增反向探针"
+      "acceptance": "收窄（manager 2026-12-08）：(1) 在 OmegaGeometryEncoder.__init__ 内对 self.runtime 的参数显式 requires_grad_(False)，并断言 'inference tensor 交接' 与 '参数冻结' 是两件不同的事（前者 T06 已做，后者未做）；(2) 探针断言 adapter 构造后 sum(p.requires_grad for p in runtime params)==0 且枚举参数个数>0（防止对空集合通过）；(3) 断言 Omega 产出的 pts3d 只能经 CondBundle 的监督通道消费，且对该 pts3d 调 .backward() 必须 raise；(4) 不改 contracts/，不改外部三仓。与 T06/T08 不重叠：T06 管交接张量，T08 管链路级梯度隔离，本条管 encoder 自身的冻结声明与点图不可反传。",
+      "artifacts": [
+        "src/uni3d/adapters/vggtdiff.py"
+      ],
+      "blocked_by": [],
+      "notes": "原 notes 假设 T06 会吞掉本条 —— 部分成立：T06 已在交接面把 Omega 输出规整为普通 tensor（is_inference False, requires_grad False），T08 在链路层断言梯度隔离。但 manager 2026-12-08 复核发现剩余价值是实的：vggtdiff.py:147 OmegaGeometryEncoder 的 docstring 断言「cannot be backward-differentiated … frozen teacher」，__init__ 里却没有任何 requires_grad_(False)，即该契约只存在于注释中；将来 OmegaRuntime 若换实现或放开参数，没有任何东西会拦住。故本条保留，收窄为「让已有的注释变成可执行断言」。开工前先读 T06/T08 的 acceptance，勿重复实现。"
+    },
+    {
+      "id": "T06",
+      "title": "Omega 输出到 neck 的交接面：普通 tensor + device 对齐 + 锁定 512 分辨率",
+      "owner": "engineer",
+      "status": "done",
+      "acceptance": "单 seam：GeometryEncoder 输出 FeatureBundle 进入 LatentCompressor。必须满足：(1) OmegaGeometryEncoder 返回的 feats.tokens 与 OmegaPriors 张量 is_inference()==False 且 requires_grad==False（实测 OmegaRuntime 在 torch.inference_mode() 内运行，直接喂 neck 会 RuntimeError: Inference tensors cannot be saved for backward；注意在 inference_mode 内 clone 无效，实测 clone 后仍是 inference tensor，必须在 inference_mode 之外 clone，或用 detach().clone()）；(2) LatentFuseCompressor.encode 在模型参数与 Cameras 同 device 时可跑（实测 cuda 模型 + cpu cams 在 3DRAE src/stage1/neck/latent_fuse.py:139 的 torch.cat 处报 device 不一致；Cameras 无 .to()，适配器需自行搬迁/校验）；(3) device 不一致时必须抛 ValueError 并指名两个 device，不得让它以 torch.cat 的 RuntimeError 形式出现；(4) 新增显式分辨率守卫：Omega 路径下要求 cams.image_hw 等于编码器实际使用的 image_resolution（512），因为 Omega 内部把图 resize 到 512 后取 token，射线却在 cams.image_hw 上生成，分辨率为 448 时 shape 可能恰好吻合而射线网格错配；(5) 至少 2 条正向探针 + 1 条反向探针（device 不一致 -> ValueError）；(6) 不改 src/uni3d/contracts/，不改外部三仓。",
+      "artifacts": [
+        "src/uni3d/adapters/vggtdiff.py",
+        "src/uni3d/adapters/threedrae.py",
+        "tests/verify_shapes.py"
+      ],
+      "blocked_by": "",
+      "notes": "实测证据：CUDA 下 enc(torch.rand(1,4,3,512,512)) -> feats.tokens.is_inference()==True，随后 comp.encode 抛 RuntimeError 'Inference tensors cannot be saved for backward'；把 cams 换到 cuda 后 latent 可正常产出 [1,1024,768] 且 requires_grad True。Omega 1.33k 参数 requires_grad 全 False，两次调用 tokens/xyz 逐元素相等。",
+      "result": "59/59 CPU、73/73 CUDA（叠加 T04 后为 62/62 与 76/76）。四件套全部落地：_plain() 在 torch.inference_mode(False) 外 detach().clone() 并硬断言 is_inference()==False；align_cams() 以 ValueError 指名两个 device（默认只检查，move=True 才搬）；assert_omega_resolution() 按 image_hw==(512,512) 相等判定而非 token 数，并派生说明 448/p14 的巧合；encode 侧再断言普通 tensor + 派生 token 数 + patch_stride 一致。主会话独立复现两条立论：inference_mode 内 clone 与 detach().clone() 均仍为 inference tensor，只有 inference_mode(False) 下才转普通张量；torch.device('cuda') != torch.device('cuda:0')。三处与任务文本不符已记录：Cameras 并非 frozen（只是无 .to()）；448 陷阱仅在 neck p14 成立（p16 为 784 会 raise）；既有 omega-real 探针的 224 输入已改为 512，属有意行为变更。"
+    },
+    {
+      "id": "T07",
+      "title": "512/patch16 全链路 forward：Omega -> LatentFuseNeck(2048,768,p16) -> 3DDiT，逐 seam 断言",
+      "owner": "engineer",
+      "status": "done",
+      "acceptance": "单 seam：LatentCompressor 输出 LatentBundle 进入 Denoiser。输入 images [1,V,3,512,512]（V=4）、cams.image_hw=(512,512)。断言链：Omega -> tokens [1,V,1024,2048]、grid_hw==(32,32)、pts3d [1,V,3,32,32]、conf [1,V,1,32,32]；neck 输入 P==1024==(512//16)**2，输出 latent [1,1024,768]，axes.layout==TOKEN_SET、varlen==False、patch_stride==16；3DDiT 输出 velocity [1,1024,768]、axes.param==VELOCITY、shift_dim 由 latent_tokens*in_channels 推导为 1024*768（不得写死，沿用现有 .shift_dim）。每一道 seam 都要显式断言，不允许只断言最终 velocity shape。探针用 depth<=2、hidden<=256 控制 CPU 成本；3DDiT 的 1 条真权重探针只在 CUDA 且权重存在时跑，CPU 下报告 skip 但不计失败（沿用 probe_omega_real_weights 模式）。新增探针后 CPU 计数不得低于 51，且不得删除或跳过任何现有探针。不改 contracts/，不改外部三仓。",
+      "artifacts": [
+        "tests/verify_shapes.py",
+        "src/uni3d/adapters/threedrae.py"
+      ],
+      "blocked_by": "T06",
+      "notes": "计划期实测：512x512 下 Omega 给出 grid (32,32)、tokens (1,4,1024,2048)；neck(2048,768,p16,depth=2) 产出 (1,1024,768)；3DDiT 给出 (1,1024,768)；CPU 上 neck+3DDiT+backward 合计约 10.7s 墙钟、峰值 1.5GB。注意 neck 2048/p16 在本机没有已发布权重（3DRAE 发布的是 768/p14 与 1024/256 token 的 neck），本任务只跑随机初始化。",
+      "result": "15 条探针，逐 seam 断言：Omega 出口 tokens/grid_hw/pts3d/conf；neck 输入恒等式 P==(512//16)**2==gh*gw；neck 输出 [1,1024,768] 及三条轴；neck→DiT 轴兼容；DiT 出口 shape/param/有限性；shift_dim 从 .shift_dim 读取并与实测 latent 形状交叉验证 == 786432。真权重探针 strict 加载 3ddit.safetensors，|v|max=4.14。CPU 78/78、CUDA 95/95（主会话独立复跑确认）。与验收文本不符：neck→DiT seam 无法断言 stride/param —— neck 声明 patch_stride=16，denoiser 声明 None（其输入是无网格的 TOKEN_SET，已发布链路是 p14 neck 喂它），跨此 seam 断言二者会因结构上正确的理由失败，故改为断言 layout+varlen，stride/param 作为独立事实断言。"
+    },
+    {
+      "id": "T08",
+      "title": "反向：梯度隔离（neck/3DDiT 有梯度，Omega 无）+ 同 seed 确定性",
+      "owner": "engineer",
+      "status": "done",
+      "acceptance": "单 seam：loss 回传到两个可训练模块。必须满足：(1) 一次 loss.backward() 后 neck（如 neck.project.weight）与 3DDiT（如 final_layer.linear.weight、x_embedder.weight）的 .grad 均非 None、torch.isfinite(.grad).all() 为真、且 norm()>0；(2) Omega 侧 runtime.model.parameters() 的 .grad 全为 None 且 requires_grad 的参数个数为 0（守护 T06 的交接不被将来的 adapter 改动破坏）；(3) 非空断言的前置条件必须显式处理——实测 3DDiT 的 final_layer 是零初始化，velocity absmax 恰为 0.0，此时任意 loss 对 neck 的梯度也恰为 0（用 MSE 对固定 target 时 neck grad 实测 0.0）。因此探针必须 (a) 单独断言『零初始化 -> velocity 恰为 0』这一事实，(b) 在断言梯度非零前显式打破该死区（扰动 final_layer，或加载 checkpoints/dino2/3ddit.safetensors 真权重，实测其梯度范数 0.28），并在 detail 中写明用了哪条路径；(4) 确定性：torch.manual_seed 固定后连跑两次，velocity 必须 torch.equal 逐元素相等；须注明 neck 与 3DDiT 均为 .eval()，并说明 neck 依赖链路（layers/mlp.py、layers/attention.py、latent_fuse.py）中无 dropout（已 grep 确认）；(5) CPU 必须通过（闸门），CUDA 至少跑通一次并在 result 中记录。不改 contracts/，不改外部三仓。",
+      "artifacts": [
+        "tests/verify_shapes.py"
+      ],
+      "blocked_by": [
+        "T06",
+        "T07"
+      ],
+      "notes": "实测：随机初始化 3DDiT final_layer.linear.weight absmax==0.0 -> velocity absmax 0.0 -> neck 与 dit 的 grad 范数均为 0.0；加载真权重后 velocity absmax 6.08、final_layer grad 范数 0.28；随机初始化 neck(2048,p16) 单独反传 grad 范数约 5.9e-4，非零。这条任务的真实目的是防止『梯度非 None』被当成『梯度有效』。",
+      "result": "先断言死区再打破它：final_layer.linear.weight absmax==0.0 → velocity absmax==0.0 → neck 梯度 absmax==0.0（detail 明写『断言 not None and isfinite 在这里会变绿且什么也没测』）；随后 route A 重抽 N(0,0.02)，neck grad 4.13e-04、final_layer 4.62e-02、x_embedder 2.41e-02。CUDA route B 用已发布权重跑真链路：Omega 1333 个参数 0 个 requires_grad、backward 后 0 个有 .grad，交接张量 grad 为 None；neck grad 5.92e-01、DiT 1.95e-01。确定性：eval() 与无 Dropout 是断言而非注释，两次同 seed 独立构建 torch.equal，且不同 seed 必须不同。CPU 92/92、CUDA 115/115（独立复跑确认）。工程自查发现第二处空断言：随机初始化下任何 seed 的 velocity 都是 0，故『同 seed 相等』在忽略 seed 的构建器上也为真——所有确定性构建因此都先打破死区并断言 |v|max>0。"
+    },
+    {
+      "id": "T09",
+      "title": "反向探针：四条必须报错的静默失败（含 448x448 + p14 的静默通过）",
+      "owner": "engineer",
+      "status": "done",
+      "acceptance": "对既有正向路径补充 4 条反向探针，每条断言『必须 raise』并在 detail 记录实际异常类型与消息片段，证明是因预期原因报错而非碰巧报错：(a) neck patch_size=14 + 512x512 输入 -> 必须 raise（实测 RuntimeError: size 1024 vs 1296，即 36x36 pose token）；(b) 448x448 + neck patch_size=14 -> 必须 raise，由 T06 的分辨率守卫以 ValueError 形式给出。实测此 case 当前被**静默接受**：448//14=32 且 32*32=1024 恰好等于 Omega 的 P=1024，shape 完全吻合，只有射线网格错配，属于最危险的一类失败；(c) 把 inference_mode 内产出的 tensor 直接喂给 neck -> 必须 raise（回归守护 T06 的修复）；(d) feats.axes.patch_stride 与 neck 的 patch_size 不一致（16 vs 14）-> 必须 raise。禁止用 try/except 吞异常、禁止新增 skip、不得删除现有探针。不改 contracts/，不改外部三仓。",
+      "artifacts": [
+        "tests/verify_shapes.py"
+      ],
+      "blocked_by": [
+        "T06",
+        "T07"
+      ],
+      "notes": "对照实测：图像 512/p14 -> RAISE(1296)；512/p16 -> 接受（M2 目标）；448/p14 -> **接受（静默）**；448/p16 -> RAISE(784)。(b) 是本里程碑发现的唯一一个既非 shape 也不被轴向检查捕获的失败模式，因此必须由显式分辨率守卫消灭。所有权边界：守卫本身写在 T06，本任务只补探针；若探针 (b)(c) 因守卫缺失而失败，退回 T06 修复，本任务不得内联改守卫实现。",
+      "result": "四条必须报错，均记录异常类型与消息片段：(a) p14 neck + 512 → ValueError 含 1296/1024，并单独断言裸 neck 确实抛 RuntimeError 'size 1024 vs 1296'（证明守卫转换的是真实错误）；(b) **先演示** 448/p14 真的产出形状完整的 [1,1024,768] latent（只有射线网格错），再断言 T06 守卫以 ValueError 指名 (448,448)/(512,512)/1024 巧合 —— 坑先被证明存在，防护才有意义；(c) inference tensor 直接喂 neck → 适配器 ValueError 而非裸 RuntimeError；(d) patch_stride 16 vs 14 → ValueError。_expect_raise 不吞未预期的异常类型。工程做了变异测试自证探针非空：逐个禁用守卫/桩/种子，每条探针都按预期失败。CPU 100/100、CUDA 123/123（主会话独立复跑确认）。"
+    },
+    {
+      "id": "T10",
+      "title": "点图可比性：网格/gauge 由派生+断言解决，DecodedScene 不加字段（收窄版）",
+      "owner": "engineer",
+      "status": "todo",
+      "acceptance": "manager 2026-12-08 决定：**拒绝**给 DecodedScene 加字段，**批准**下列收窄范围。(A) src/uni3d/contracts/bundles.py 只改 docstring，不改任何字段/默认值/方法：DecodedScene.pts3d 注释写明三点 —— 网格不由 bundle 声明，必须由调用方派生；同一 pts3d 在两个不同 cams.image_hw 下不可比；带 scale 元数据的比较只允许在 cams.frame 相等时进行，且默认 scale_invariant。这是本任务唯一被授权的 contracts/ 改动，改其它任何一行即越界。(B) 新增非契约模块 src/uni3d/objectives/gauge.py，提供三个函数：(1) resolve_pts_grid(pts3d, cams, axes) -> (gh, gw, reduction)，reduction 为 cams.image_hw 到该网格的整数约化因子（像素分辨率时返回明确哨兵），当约化不整除、或既非整数约化也非像素分辨率时 raise ValueError（gate 规则 5：数值必须派生，不得写死 14/16/32）；(2) assert_comparable(pred_pts, gt_pts, cams_pred, cams_gt, seam)：先 Cameras.assert_same_frame，再比较 cams.info.scale 的相对容差与 scale_definition/inverse 字符串，不一致 raise ValueError 并指名两个规范；(3) structure_loss(..., scale_invariant: bool = True, grid_reduction: int | None = None)，grid 与约化因子只接受显式入参或从 (1) 派生，禁止从 shape 猜。(C) 探针 2 正 3 负：正 —— 像素分辨率点图（cams.image_hw 原尺寸）与约化点图（如 32x32 于 512）各自 resolve_pts_grid 返回正确 (gh,gw,reduction)；负 —— (i) 两个不同 frame 的 cams 之间的点图比较必须 raise；(ii) scale 不一致必须 raise；(iii) 显式传入与 cams 不相容的 grid_reduction 必须 raise。(D) 关键的第四条负探针（原 T10 抓不到的那个）：构造一张 32x32 的像素级点图与一张由 512 池化到 32x32 的点图 —— 二者 shape 完全相同，靠 shape 检查会静默通过，必须由 reduction 声明不同而 raise。(E) 不改 tests/verify_shapes.py 直到 T07/T08/T09 落地（文件争用，见 blocked_by），不改外部三仓，不新增 skip。",
+      "artifacts": [
+        "src/uni3d/contracts/bundles.py",
+        "src/uni3d/objectives/gauge.py",
+        "tests/verify_shapes.py"
+      ],
+      "blocked_by": [
+        "T07",
+        "T08",
+        "T09"
+      ],
+      "notes": "来源：2026-12-08 researcher 对 M3 L_structure 来源的裁定（已复核并采纳，见 M3 notes）落出的两个接口缺口。manager 判定「不改契约、改用显式入参」，理由五条：(1) frame/gauge 在既有设计里属于 Cameras —— LatentBundle 同样不携带 frame，靠每个 seam 的 Cameras.assert_same_frame 守护；让 DecodedScene 破例是不一致而非修复，且 Cameras.info.scale 与 canonicalize_reference_relative 已经填好了这个字段。(2) 默认值字段是「看起来系上的安全带」：frame: CameraFrame = PASSTHROUGH 会让忘记打标的 renderer 与另一个忘记打标的 renderer 比较相等并静默通过 —— 正是 assert_same_frame 存在的那个失败类。(3) 字段无法跟随重采样而失效：grid_hw/scale 描述张量，任何 F.interpolate 之后标签静默说谎，下游仍会信任它；无字段则必须派生，派生会随 shape 变化而大声失败。(4) 三种真实情形里网格都可从 Objective.__call__ 已有入参导出：3DRAE 点图是像素级=cams.image_hw（DPT 上采样到 input_shape，见 latent_point_decoder.py:118-121）；OneWorld 走 pred 的 latent 网格；Omega 走 FeatureBundle.grid_hw / axes.patch_stride。新字段买不到派生买不到的东西。(5) gauge 在 3DRAE 里由相机几何*定义*：src/training/data.py:286-289 先算 scene_scale=camera_distance/scale_augmentation 再除进 extrinsics 平移，故 gauge 是 cams 的属性，不是解码点图的属性 —— 这是把它放 Cameras 的实证依据。另：原 acceptance 说的「pixel vs patch-pooled」用单个 (gh,gw) 元组根本无法闭合 —— 32x32 像素图与 512→32 池化图的 shape 与 grid_hw 都相同，见 (D)。契约面(+)本身不是理由，理由是加了这个字段既抓不到它声称的那个失败，又引入新的静默失败。补一条强化 (D) 的实测：3DRAE 点图虽是像素级，但其像素来自 patch 网格的双线性上采样（dpt_head.py:253-259 把 output interpolate 到 patch_height*patch_size == height），即像素级点图的信息量不超过那 32x32 —— 所以「像素 vs 池化」不是两种数据，而是同一数据的两种表示，把池化图插值放大去对齐像素图会*制造*并不存在的逐像素对应。这正是必须按 reduction 而非按 shape 判定比较合法性的原因。"
+    },
+    {
+      "id": "T11",
+      "title": "闸门完整性：删除恒真探针 splice C，并让 CPU 计数区分 skip / 无效断言",
+      "owner": "engineer",
+      "status": "todo",
+      "acceptance": "tests/verify_shapes.py:261-267 的 «splice C: OneWorld denoiser rejects token-set latent» 两个分支都以 True 通过（import 成功报 True+\"checked in its camera/tag guard\"，import 失败报 True+\"weights absent; skipped\"），从未真正构造 OneWorldWanDenoiser 或喂过 token-set latent，恒真。必须二选一：(a) 改成真断言 —— 用 depth<=2 的小 WanPi3Flow 或直接对 OneWorldWanDenoiser.__call__ 的轴向守卫喂一个 TOKEN_SET latent 并断言 ValueError；或 (b) 删除该 check 并在注释里写明「需要 OneWorld 权重，留待 M3」。禁止保留恒真分支。同时 Report 输出把 CPU 下 skip 的探针单列（如 '62 passed, 2 skipped, 1 not-run'），使 62/62 不被误读为 62 条有效断言。不得删除其它探针，不改 contracts/，不改外部三仓。",
+      "artifacts": [
+        "tests/verify_shapes.py"
+      ],
+      "blocked_by": [
+        "T09"
+      ],
+      "notes": "manager 2026-12-08 复核闸门时发现。当前 CPU 62/62 里至少有 2 条是 skip（omega-real、t06-omega 需要 cuda）被计为 OK，另有 1 条恒真 —— 有效断言约 59 条。这不是危言：M2 的全部意义是「不许 shape 吻合就当通过」，而闸门自己有一条这样的探针。与 T09 争用同一文件，故排在其后。"
+    },
+    {
+      "id": "T12",
+      "title": "修掉 OneWorldHeadsRenderer 的悬空引用（oneworld.py:101 指向不存在的类）",
+      "owner": "engineer",
+      "status": "todo",
+      "acceptance": "OneWorldRAECompressor.decode 的 NotImplementedError 消息里指名 OneWorldHeadsRenderer，但该仓库内不存在此类的任何定义（全仓 grep 仅此一处）。二选一：(a) 若 M3 的 OneWorld 路径需要它，新建 src/uni3d/renderers/oneworld_heads.py，声明 axes(Layout.GRID, stride 14, varlen=True) 并把 RAEHeads 的 rgb_dpt/gs_dpt 包成 Renderer，输出 DecodedScene(rgb=..., gaussians=...)；或 (b) 若不需要，把消息改成如实描述（说明 OneWorld 的解码不经本接口）。禁止留下指向不存在符号的错误消息。不改 contracts/，不改外部三仓。",
+      "artifacts": [
+        "src/uni3d/adapters/oneworld.py",
+        "src/uni3d/renderers/oneworld_heads.py"
+      ],
+      "blocked_by": [
+        "T10"
+      ],
+      "notes": "在给 M3 定 T10 时顺带发现。M3 的 L_appearance 若要覆盖 OneWorld，只有 RAEHeads 那条路能产出 rgb，所以 (a) 大概率是 M3 的前置。若选 (a)，须注意 gaussians 是 83 通道参数化，其单位同样受 gauge 约束 —— 复用 T10 的 assert_comparable。"
+    },
+    {
+      "id": "T13",
+      "title": "（推迟）splice 是否产出可用模型 —— 需先解除权重/数据/算力三个阻塞",
+      "owner": "manager",
+      "status": "blocked",
+      "acceptance": "不是现在要做的任务。仅记录问题与三个阻塞，待 M3 关闭后重新评估：(a) 已发布 neck 全为 in_dim=768 / p14 / latent_tokens∈{1024,256}（checkpoints/{dino2,dino2_256,siglip2}/neck.safetensors 实测 project.weight [768,768]、pose_img_embed.proj.weight [768,7,14,14]；src/stage1/rae_latent.py:48 用 encoder.hidden_size 覆盖默认 2048），无 2048-in 也无 p16，故 M2 的 neck 无权重可用；(b) 本机无 data/scannet（configs/training/dino2_stage1_scannet.yaml:32 指向的目录不存在），任何真实前向都缺输入；(c) 训练 2048/p16 neck 属 GPU 训练运行，按 manager 规则须先有书面预算论证。三个阻塞任一未解除前，不得把「可用性」写进任何里程碑的 acceptance。",
+      "artifacts": [],
+      "blocked_by": [
+        "M3"
+      ],
+      "notes": "manager 2026-12-08 决定：M2 收尾可写死 caveat（见 M2 acceptance），但 caveat 不等于已解决问题，故单列此条，避免「写在 result 里」变成「已被遗忘」。另明确排除一个看似诱人的替代：DINOv2(768,p14) -> 已发布 neck(768,p14) -> 已发布 3DDiT(768) 虽然是全预训练链路，但它是 3DRAE 单仓内部组合，probe_threedrae 已覆盖，对「跨仓可重组」这一核心命题零增量，不得拿它冒充 M2 的可用性证据。"
     }
   ]
 }

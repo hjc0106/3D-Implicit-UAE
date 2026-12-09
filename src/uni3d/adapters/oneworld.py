@@ -66,6 +66,11 @@ class OneWorldRAECompressor(nn.Module):
     def __init__(self, pi3x, appearance_dim: int = 32, max_views: int = 8):
         super().__init__()
         _ensure()
+        # `vggt` is an *import-time* dependency of oneworld.rae.model (via rae/dpt.py
+        # and rae/gaussian_adapter.py), not merely a call-time one. Called here rather
+        # than in _ensure() because add_pkg raises FileNotFoundError when the tree is
+        # absent, which would break the Pi3-only path on machines without it.
+        paths.add_pkg("vggt")
         from oneworld.rae.model import RAELatentEncoder
         if appearance_dim != 32:
             raise ValueError("RAELatentEncoder hard-codes appearance_dim=32")

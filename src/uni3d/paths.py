@@ -30,6 +30,13 @@ IMPORT_PATHS = {
 # `vggt_omega` is Meta's model code; the checkpoint alone is not enough.
 EXTERNAL_PKGS = {
     "vggt_omega": Path("/datacc05/yangchao/vwm/vggt-omega"),
+    # OneWorld imports `vggt` (heads/dpt_head, heads/utils, utils/rotation) but does
+    # not vendor it. This tree is byte-identical to the commit OneWorld pins at
+    # requirements.txt:16 (facebookresearch/vggt@a288dd0f), and is git-ignored
+    # under weights/ so it is not part of OneWorld's own repo history.
+    # NOT interchangeable with `vggt_omega` (different namespace) nor with
+    # 3DRAE/src/stage1/decoders/dpt_head.py (no `expand` kwarg on _make_scratch).
+    "vggt": CODES / "OneWorld" / "weights" / "VGGT-source",
 }
 
 # Weight files that exist on this machine, keyed by role.

@@ -29,6 +29,17 @@ API Error: 400 ... content.N.tool_use.toolset_name: Extra inputs are not permitt
 
 **每次派发前**用一个 1 次工具调用的探针验证目标档位是否恢复，探针失败就直接降级，不要连试三次。
 
+### 关键：改 agent 定义文件里的 `model:` 不生效
+
+三个角色在会话启动时注册并缓存。把 `engineer.md` / `researcher.md` 的
+`model: sonnet` 改成 `opus` **不会**改变已缓存的值——省略 `model` 参数派发时
+仍会发送 `claude-sonnet-5-5`，继续 400 失败。
+
+**唯一可靠做法**：每次 `Agent` 派发时显式传 `model: "opus"`。
+
+复现记录：2026-12-08 四次复现，其中一次任务仅 `echo ENGINEER_OK` 一条命令，
+排除了任务复杂度与 prompt 内容因素；另一次在改完定义文件后仍发送 sonnet。
+
 ## 编排循环
 
 ```
@@ -52,7 +63,27 @@ API Error: 400 ... content.N.tool_use.toolset_name: Extra inputs are not permitt
 
 ## 当前状态
 
-- M0 契约层 + harness：**done**（50/50 探针）
-- M1 三仓适配器：**done**（3DRAE 全链路可跑；OneWorld 缺 `third_party/vggt` 无法 import `rae.model`；VGGT-Diff 通道契约已断言）
-- M2 Omega→3DDiT 真实权重链路：**blocked**，缺 checkpoint，且 Omega 走 PIL 不可反传
-- M3 Objective 三层拆分：**todo**
+- M0 契约层 + harness：**done**（100/100 CPU、123/123 CUDA）
+- M1 三仓适配器：**done**（3DRAE 全链路可跑；OneWorld 的 `rae.model` 已可导入——`vggt` 副本在
+  `OneWorld/weights/VGGT-source`；VGGT-Diff 通道契约已断言）
+- M2 示例 A 结构验证：**done**（T06–T09）。链路、梯度隔离、确定性均成立，
+  四类静默失败已由反向探针钉死。**只证明拼接合法，不证明产出可用** ——
+  neck 随机初始化，velocity 按构造无意义；可用性见 T13（blocked，缺 2048/p16 权重、
+  缺数据集、需算力预算）。
+- M3 Objective 三层拆分：**todo**。已定源：`L_structure` 消费解码后的 pointmap，
+  不消费 latent 通道切片（证据 `OneWorld/train/train_dit.py:882` 只进 `.detach()` 日志，
+  真正的 loss 在 `:886` 对全部 1056 通道取均值）。
+
+### M2 的四个坑（已在计划期实测复现）
+
+1. `OmegaRuntime.forward` 带 `@torch.inference_mode()`（`VGGT-Diff/vggtdiff/omega.py:201`）。
+   输出是 inference tensor，直接喂 neck 在 `latent_fuse.py:91` 报
+   `RuntimeError: Inference tensors cannot be saved for backward`。**在 `inference_mode` 内 `clone()`
+   无效**，必须在外部 `detach().clone()`。
+2. `Cameras` 是冻结 dataclass 且没有 `.to()`，device 对齐只能在适配器里做，
+   且必须抛 `ValueError` 指名两个 device，而不是漏成 `torch.cat` 的 RuntimeError。
+3. `DDTFinalLayer` 零初始化（`3DRAE/src/stage2/models/ddt3d.py:173-175`）：随机初始化下
+   velocity 恰为 `0.0`，neck 梯度也恰为 `0.0`。「梯度非 None」在这是空断言。
+4. **448×448 + neck p14 会被静默接受**：`448//14=32`，`32*32=1024` 恰好等于 Omega 的 `P`，
+   只有射线网格错配。512/p14 报错（1296）、448/p16 报错（784），唯独这一个吻合。
+   必须由显式分辨率守卫消灭，不能靠形状检查。

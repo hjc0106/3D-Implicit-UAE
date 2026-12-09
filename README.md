@@ -45,9 +45,9 @@ splice 是否合法由 `Axes` 判定，任一不匹配即 `ValueError`：
 
 ## 当前状态
 
-- **M0** 契约 + harness：done，50/50
-- **M1** 三仓适配器：done（OneWorld 的 `rae.model` 因缺 `third_party/vggt` 不可导入，已记录）
-- **M2** Omega→3DDiT 真实权重链路：blocked（缺 checkpoint；Omega 走 PIL 不可反传）
+- **M0** 契约 + harness：done（100/100 CPU、123/123 CUDA）
+- **M1** 三仓适配器：done（OneWorld 的 `rae.model` 已可导入——`vggt` 的字节相同副本在 `OneWorld/weights/VGGT-source`，已接入 `paths.EXTERNAL_PKGS`）
+- **M2** 示例 A 结构验证：**done**。Omega → LatentFuseNeck(2048→768, p16) → 3DDiT 全链路 forward/反向/确定性成立。**只证明拼接合法，不证明产出可用**：neck 为随机初始化，velocity 按构造无意义（见 T13）
 - **M3** Objective 三层拆分：todo
 
-详见 `docs/runner.md`。
+详见 `docs/runner.md`，任务状态以 `tasks/ledger.json` 为准。
