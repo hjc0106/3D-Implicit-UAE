@@ -1,0 +1,173 @@
+--- train_dit.py
++++ train_dit.py
+@@ -32,4 +32,5 @@
+ sys.path.insert(0, str(REPO_ROOT))
+ 
++VIEWS = v3_views
+ TRAIN_RESOLUTIONS = ((224, 448),)
+ HEAD_DEPTH = 2
+@@ -78,21 +79,21 @@
+ def prepare_camera_batch(images, c2w, intrinsics, source_slots,
+                          camera_canonicalizer, return_valid=False):
+-    """Move the source to slot zero and canonicalize the eight training views."""
+-    if images.ndim != 5 or images.shape[1] != 8:
+-        raise ValueError(f"expected E8 images, got {tuple(images.shape)}")
+-    if c2w.shape[1:] != (16, 4, 4) or intrinsics.shape[1:] != (8, 3, 3):
++    """Move the source to slot zero and canonicalize the context views."""
++    if images.ndim != 5 or images.shape[1] != VIEWS:
++        raise ValueError(f"expected {VIEWS} images, got {tuple(images.shape)}")
++    if c2w.shape[1:] != (2 * VIEWS, 4, 4) or intrinsics.shape[1:] != (VIEWS, 3, 3):
+         raise ValueError(
+             f"invalid camera batch: c2w={tuple(c2w.shape)} K={tuple(intrinsics.shape)}")
+     if source_slots.shape != (images.shape[0],):
+         raise ValueError(f"invalid source slots: {tuple(source_slots.shape)}")
+-    if bool(((source_slots < 0) | (source_slots >= 8)).any()):
+-        raise ValueError(f"source slot outside [0,7]: {source_slots.tolist()}")
++    if bool(((source_slots < 0) | (source_slots >= VIEWS)).any()):
++        raise ValueError(f"source slot outside [0,{VIEWS - 1}]: {source_slots.tolist()}")
+     device = images.device
+-    context_base = torch.arange(8, device=device)
++    context_base = torch.arange(VIEWS, device=device)
+     context_order = torch.stack([
+         torch.cat((slot[None], context_base[context_base != slot]))
+         for slot in source_slots
+     ])
+-    heldout_order = torch.arange(8, 16, device=device)[None].expand(
++    heldout_order = torch.arange(VIEWS, 2 * VIEWS, device=device)[None].expand(
+         images.shape[0], -1)
+     all_order = torch.cat((context_order, heldout_order), dim=1)
+@@ -105,5 +106,5 @@
+         c2w, reference_index=0, scale_view_count=images.shape[1],
+         strict=not return_valid)
+-    c2w = canonical.c2w[:, :8]
++    c2w = canonical.c2w[:, :VIEWS]
+     result = (images, c2w, intrinsics, context_order)
+     if return_valid:
+@@ -153,8 +154,8 @@
+         "boundary_block_zero_based": 17,
+         "resolutions_hw": [list(value) for value in TRAIN_RESOLUTIONS],
+-        "target_views": 8,
++        "target_views": VIEWS,
+         "reference_views": 1,
+         "camera": (
+-            "pi3_native_ref0_context8_mean_baseline_scale;"
++            f"pi3_native_ref0_context{VIEWS}_mean_baseline_scale;"
+             "heldout_NVS_poses_excluded"),
+     }
+@@ -341,7 +342,7 @@
+             "latent_stats": os.path.abspath(args.stats),
+             "rae_checkpoint": os.path.abspath(args.rae),
+-            "dataset": "re10k_nvs_refined",
+-            "data_mix": "equal_nvs_refined_and_re10k",
+-            "views": 8,
++            "dataset": "nvs_dataset_v3",
++            "data_mix": "V3 train",
++            "views": VIEWS,
+             "condition_views": 1,
+             "batch_per_gpu": args.batch_size,
+@@ -364,8 +365,8 @@
+                 "lpips_weight": args.decoder_lpips_weight,
+             },
+-            "view_interval": [1, 128],
++            "view_order": "manifest",
+             "condition_source": "first_context_view",
+             "camera_normalization": (
+-                "selected_source_ref0_mean_baseline_over_8_DiT_views;"
++                f"selected_source_ref0_mean_baseline_over_{VIEWS}_DiT_views;"
+                 "heldout_NVS_poses_excluded_from_scale"),
+             "camera_dropout": args.camera_dropout,
+@@ -566,5 +567,4 @@
+         wan_flow_sample,
+     )
+-    from cut3r_data.datasets.realestate10k_torch import RE10K_Torch_Multi
+ 
+     pi3x = Pi3X.from_pretrained(args.pi3).to(device).eval()
+@@ -579,9 +579,11 @@
+     encoder.requires_grad_(False)
+ 
+-    torch.manual_seed(20260818)
++    torch.manual_seed(v3_seed)
+     model_unwrapped, text_projector_unwrapped = (
+         WanPi3Flow.from_pretrained_with_text_projector(
+-            args.wan, max_views=8, head_depth=HEAD_DEPTH,
++            args.wan, max_views=VIEWS, head_depth=HEAD_DEPTH,
+             latent_dim=LATENT_DIM, input_alignment=args.input_align))
++    if v3_pretrained:
++        load_release(model_unwrapped, text_projector_unwrapped)
+     model_unwrapped = model_unwrapped.float()
+     text_projector_unwrapped = text_projector_unwrapped.float().to(device)
+@@ -626,5 +628,5 @@
+     decoder_lpips = None
+     if args.mdf:
+-        decoder_modules, decoder_parameters = wrap_rae_mdf_decoder_fsdp(
++        decoder_modules, decoder_parameters = v3_wrap_decoder(
+             rae,
+             {
+@@ -640,6 +642,5 @@
+         for module in decoder_modules:
+             module.train()
+-        from oneworld.losses import LPIPS
+-        decoder_lpips = LPIPS().to(device).eval().requires_grad_(False)
++        decoder_lpips = local_lpips().to(device).eval().requires_grad_(False)
+ 
+     optimizer_parameters = list(model.parameters())
+@@ -696,30 +697,10 @@
+         if remaining_steps else 0)
+     loader_steps = remaining_steps + retry_reserve_steps
+-    from oneworld.rae.nvs_refined import (
+-        MixedMultiResolutionRAESampler, NVSRefined)
+-    re10k_dataset = RE10K_Torch_Multi(
+-        ROOT=args.re10k_root, split="train", num_views=16,
+-        resolution=[(width, height) for height, width in TRAIN_RESOLUTIONS],
+-        ordered_views=True, aug_crop=False,
+-        seed=20260827 + rank * 1000003,
+-        min_interval=1, max_interval=128)
+-    refined_dataset = NVSRefined(
+-        args.data_root, subsets=("ACID", "DL3DV", "Re10K"))
+-    samples = MixedMultiResolutionRAESampler(
+-        re10k_dataset, refined_dataset, TRAIN_RESOLUTIONS,
+-        context_views=8, target_views=8,
+-        batch_size=args.batch_size, world_size=world_size, rank=rank,
+-        length=loader_steps * args.batch_size,
+-        start_step=start_step, seed=18000017, min_span=48, max_span=160,
+-        return_metadata=True)
+-    loader = DataLoader(
+-        samples, batch_size=args.batch_size, num_workers=args.workers,
+-        pin_memory=True, prefetch_factor=2,
+-        persistent_workers=args.workers > 0, drop_last=True)
++    loader = v3_loader(start_step, loader_steps * args.batch_size, rank, world_size, args.batch_size)
+ 
+     if main_process:
+         print(
+             f"contract: resolutions={TRAIN_RESOLUTIONS} | "
+-            "latent=RAE-1056 | E1->E8(1->7) | V=8 gap=[1,128] | "
++            f"latent=RAE-1056 | V3 context={VIEWS} | "
+             "prediction=x0 | target/ref normalization | "
+             "weight=min(1/sigma^2,100) | resolution-aware shift",
+@@ -743,6 +724,6 @@
+             flush=True)
+ 
+-    torch.manual_seed(20260818 + rank)
+-    np.random.seed(20260818 + rank)
++    torch.manual_seed(v3_seed + rank)
++    np.random.seed(v3_seed + rank)
+     model.train()
+     text_projector.train()
+@@ -759,6 +740,6 @@
+         (all_images, c2w, all_intrinsics, _frame_ids, refined_source,
+          _resolution_index, scene_keys, _captions) = loader_batch
+-        images = all_images[:, :8]
+-        intrinsics = all_intrinsics[:, :8]
++        images = all_images[:, :VIEWS]
++        intrinsics = all_intrinsics[:, :VIEWS]
+         source_slots = torch.zeros(images.shape[0], dtype=torch.long)
+         pose_span_deg = torch.stack([
+@@ -784,6 +765,6 @@
+                 f"max={maximum_hw.tolist()}")
+ 
+-        if c2w.shape[1] != 16 or images.shape[1] != 8:
+-            raise RuntimeError("training requires E8 RGB plus all 16 RAE cameras")
++        if c2w.shape[1] != 2 * VIEWS or images.shape[1] != VIEWS:
++            raise RuntimeError("training requires context RGB and all V3 cameras")
+         (images, c2w, intrinsics, _, camera_valid,
+          camera_scale) = prepare_camera_batch(

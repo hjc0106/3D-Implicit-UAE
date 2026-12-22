@@ -1,0 +1,96 @@
+--- train_distill.py
++++ train_distill.py
+@@ -42,5 +42,5 @@
+ LATENT_DIM = 1056
+ GEOMETRY_DIM = 1024
+-VIEWS = 8
++VIEWS = v3_views
+ IMAGE_HEIGHT = 224
+ IMAGE_WIDTH = 448
+@@ -48,5 +48,5 @@
+ GENERATOR_PERIOD = 5
+ DEFAULT_STAGE_INDICES = (0, 39, 46, 49)
+-SOURCE_STEP = 120000
++SOURCE_STEP = v3_source_step
+ CAMERA_CFG = 2.0
+ TEXT_CFG = 3.0
+@@ -1015,6 +1015,4 @@
+     device = torch.device("cuda", local_rank)
+     main_process = rank == 0
+-    if world_size != 16:
+-        raise RuntimeError(f"DMD2 training requires the source world size 16, got {world_size}")
+     torch.backends.cuda.matmul.allow_tf32 = True
+     torch.backends.cudnn.allow_tf32 = True
+@@ -1036,5 +1034,4 @@
+         wrap_rae_mdf_decoder_fsdp,
+     )
+-    from oneworld.rae.nvs_refined import MixedMultiResolutionRAESampler, NVSRefined
+     from oneworld.rae.text_condition import WanTextEmbeddingStore
+     from oneworld.rae.wan_flow import (
+@@ -1043,5 +1040,4 @@
+         dynamic_timestep_shift,
+     )
+-    from cut3r_data.datasets.realestate10k_torch import RE10K_Torch_Multi
+ 
+     attention_backend = (
+@@ -1090,5 +1086,5 @@
+     pi3x = Pi3X.from_pretrained(args.pi3).to(device).eval()
+     rae, rae_checkpoint = load_rae_model(pi3x, args.rae, device)
+-    _decoder_modules, decoder_parameters = wrap_rae_mdf_decoder_fsdp(
++    _decoder_modules, decoder_parameters = v3_wrap_decoder(
+         rae,
+         {
+@@ -1167,44 +1163,6 @@
+     remaining_updates = max(0, args.updates - update_step)
+     reserve_updates = max(128, math.ceil(remaining_updates * 0.01))
+-    re10k_dataset = RE10K_Torch_Multi(
+-        ROOT=args.re10k_root,
+-        split="train",
+-        num_views=16,
+-        resolution=[(IMAGE_WIDTH, IMAGE_HEIGHT)],
+-        ordered_views=True,
+-        aug_crop=False,
+-        seed=20260906 + rank * 1000003,
+-        min_interval=1,
+-        max_interval=128,
+-    )
+-    refined_dataset = NVSRefined(
+-        args.data_root,
+-        subsets=("ACID", "DL3DV", "Re10K"),
+-    )
+-    samples = MixedMultiResolutionRAESampler(
+-        re10k_dataset,
+-        refined_dataset,
+-        ((IMAGE_HEIGHT, IMAGE_WIDTH),),
+-        context_views=8,
+-        target_views=8,
+-        batch_size=args.batch_size,
+-        world_size=world_size,
+-        rank=rank,
+-        length=(remaining_updates + reserve_updates) * args.batch_size,
+-        start_step=SOURCE_STEP + update_step,
+-        seed=18000017,
+-        min_span=48,
+-        max_span=160,
+-        return_metadata=True,
+-    )
+-    loader = DataLoader(
+-        samples,
+-        batch_size=args.batch_size,
+-        num_workers=args.workers,
+-        pin_memory=True,
+-        prefetch_factor=2 if args.workers else None,
+-        persistent_workers=args.workers > 0,
+-        drop_last=True,
+-    )
++    loader = v3_loader(SOURCE_STEP + update_step, (remaining_updates + reserve_updates) * args.batch_size,
++                       rank, world_size, args.batch_size)
+ 
+     flow_shift = dynamic_timestep_shift(
+@@ -1277,5 +1235,5 @@
+             _captions,
+         ) = loader_batch
+-        images = all_images[:, :8].to(device, non_blocking=True)
++        images = all_images[:, :VIEWS].to(device, non_blocking=True)
+         all_c2w = all_c2w.to(device, non_blocking=True).float()
+         all_intrinsics = all_intrinsics.to(device, non_blocking=True).float()
