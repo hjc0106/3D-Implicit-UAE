@@ -1,4 +1,4 @@
-"""Export official 3DRAE EMA checkpoints and evaluate them on V3."""
+"""Export official 3DRAE EMA checkpoints and evaluate them on NVS data."""
 
 import math
 from copy import copy

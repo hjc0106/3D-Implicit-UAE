@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from uni3d.multiview.data import manifest_path
 from uni3d.paths import CODES
 from uni3d.multiview.engine import digest
 
@@ -128,8 +129,8 @@ def launch(a, argv):
             return evaluate(a)
         if a.action == "export":
             return export_ema(a.out, a.stage, a.checkpoint)
-        manifest = a.root / "subsets" / f"mv{a.views}_train.jsonl"
         if not testing:
+            manifest = manifest_path(a.root, a.views, "train")
             config = dict(model=a.model, views=a.views, train_sha256=digest(manifest), seed=a.seed)
             if path.exists() and json.loads(path.read_text()) != config:
                 raise ValueError("Model, views, training data or seed changed. Use a separate --out")

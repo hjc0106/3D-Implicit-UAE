@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,10 +11,10 @@ from uni3d import paths
 from uni3d.multiview.data import MultiView
 from uni3d.official.ow_data import RESOLUTIONS, WEIGHTS, loader, prepare_assets
 
-ROOT = paths.CODES / "matrixcity-gs-standard/data/nvs_dataset_v3"
+ROOT = Path(os.environ.get("UNI3D_TEST_ROOT", paths.CODES / "matrixcity-gs-standard/data/nvs_dataset_v3"))
 
 
-@unittest.skipUnless(ROOT.is_dir(), "requires V3")
+@unittest.skipUnless(ROOT.is_dir(), "requires NVS data")
 class NativeLoaderTest(unittest.TestCase):
     def args(self, stage, views=8):
         return SimpleNamespace(root=ROOT, stage=stage, views=views, seed=42, workers=0,

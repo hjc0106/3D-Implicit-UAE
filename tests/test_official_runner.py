@@ -39,10 +39,15 @@ class OfficialTest(unittest.TestCase):
     @unittest.skipUnless((paths.REPO_ROOTS["oneworld"] / "train/train_dit.py").exists(), "requires OneWorld")
     def test_native_contract(self):
         for v in (4, 8):
-            args = SimpleNamespace(views=2*v, seed=42, pretrained=False)
-            dit = native_module(args, "train_dit")
-            with patch.dict(sys.modules, {"train_dit": dit}):
-                distill = native_module(args, "train_distill", 7)
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest = Path(tmp) / ("subsets/mv8_train.jsonl" if v == 4 else "subsets/mv16/train.jsonl")
+                manifest.parent.mkdir(parents=True)
+                manifest.touch()
+                args = SimpleNamespace(root=Path(tmp), views=2*v, seed=42, pretrained=False)
+                dit = native_module(args, "train_dit")
+                with patch.dict(sys.modules, {"train_dit": dit}):
+                    distill = native_module(args, "train_distill", 7)
+            self.assertEqual(dit.dataset_version, 3 if v == 4 else 4)
             self.assertEqual((dit.VIEWS, distill.VIEWS, distill.SOURCE_STEP), (v, v, 7))
             self.assertEqual(distill.completed_update_counts(5), (1, 4))
             images = torch.rand(1, v, 3, 8, 8)

@@ -1,4 +1,4 @@
-"""V3 scenes and native OneWorld training assets."""
+"""NVS scenes and native OneWorld training assets."""
 
 import hashlib
 import json
@@ -8,7 +8,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from uni3d import paths
-from uni3d.multiview.data import MultiView
+from uni3d.multiview.data import MultiView, manifest_path
 
 WEIGHTS = paths.REPO_ROOTS["oneworld"] / "weights"
 RESOLUTIONS = ((224, 448), (448, 448), (252, 448), (336, 448))
@@ -115,7 +115,7 @@ def prepare_assets(a):
     from oneworld.rae.text_condition import TEXT_STORE_FORMAT, WanTextEmbeddingStore
 
     scenes = {}
-    with (a.root / "subsets" / f"mv{a.views}_train.jsonl").open() as stream:
+    with manifest_path(a.root, a.views, "train").open() as stream:
         for line in stream:
             row = json.loads(line)
             key = f"{row['scene']}_{row['tile']}_{row['object']}"

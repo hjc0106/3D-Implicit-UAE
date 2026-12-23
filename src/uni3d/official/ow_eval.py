@@ -1,6 +1,7 @@
-"""Distributed V3 inference from native OneWorld DiT and distillation shards."""
+"""Distributed NVS inference from native OneWorld DiT and distillation shards."""
 
 import json
+import os
 from functools import partial
 
 import torch
@@ -117,7 +118,7 @@ def _render(bundle, source, poses, intrinsics, seed):
 
     model, rae, stats, sigmas, text, lengths = bundle
     views = poses.shape[0] // 2
-    # Subtract the V3 world origin in double precision, as in the training loader.
+    # Subtract the world origin in double precision, as in the training loader.
     poses[:, :3, 3] -= poses[0, :3, 3].clone()
     cameras = canonicalize_pi3_cameras(poses[None], scale_view_count=views).c2w
     c2w, K = cameras[:, :views], intrinsics[None, :views]
@@ -201,6 +202,9 @@ def evaluate(a):
     paths.add_pkg("vggt")
     from infer import infer
 
+    # The feedback loop amplifies small numerical differences between renders.
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True)
     rank, world, device = infer.initialize_distributed()
     try:
         checkpoint, contract = _checkpoint(a, world)

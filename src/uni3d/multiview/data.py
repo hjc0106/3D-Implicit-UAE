@@ -1,6 +1,7 @@
-"""Read the official V3 manifests without depending on the producing repository."""
+"""Read the V3 and V4 manifests without depending on the producing repository."""
 
 import json
+import stat
 from pathlib import Path
 
 import numpy as np
@@ -8,20 +9,35 @@ import torch
 from PIL import Image
 from torch.utils.data import Dataset
 
+SOURCE_SIZES = {
+    "matrixcity": (1920, 1080),
+    "rubble": (4591, 3436),
+    "sciart": (4864, 3648),
+    "whu_omvs": (768, 384),
+}
 SPLITS = ("train", "val", "test")
+
+
+def manifest_path(root, views, split):
+    subsets = Path(root) / "subsets"
+    nested = subsets / f"mv{views}"
+    if nested.is_dir():
+        return nested / f"{split}.jsonl"
+    return subsets / f"mv{views}_{split}.jsonl"
 
 
 def _image(root, filename):
     path = Path(filename)
     if path.parts[:2] == ("data", "nvs_dataset_v3"):
         path = path.relative_to("data/nvs_dataset_v3")
-    if path.parts[:1] != ("images",) or ".." in path.parts:
-        raise ValueError(f"Invalid V3 image path {filename}")
+    pools = (("subsets", "mv8", "images"), ("subsets", "mv16", "images"))
+    if ".." in path.parts or (path.parts[:1] != ("images",) and path.parts[:3] not in pools):
+        raise ValueError(f"Invalid image path {filename}")
     return root / path
 
 
 class MultiView(Dataset):
-    """Preserve manifest order. V3 images are already cropped to 512 square."""
+    """Preserve manifest order. Input images are already cropped to 512 square."""
 
     def __init__(
         self, root: Path, views: int, split: str, size: int, *,
@@ -34,7 +50,7 @@ class MultiView(Dataset):
         context = 1 if chronological else views // 2
         self.rgb_count = context if context_only else views
         self.views, self.split, self.size = views, split, size
-        self.index = self.root / "subsets" / f"mv{views}_{split}.jsonl"
+        self.index = manifest_path(self.root, views, split)
         # Keep only byte offsets in memory, including in spawned loader workers.
         self.offsets = []
         with self.index.open("rb") as stream:
@@ -54,6 +70,10 @@ class MultiView(Dataset):
         frames = row["views"]
         if row["split"] != self.split or len(frames) != self.views:
             raise ValueError(f"Wrong split or view count in {self.index}")
+        expected = dict(num_views=self.views, num_references=self.views // 2,
+                        num_targets=self.views // 2, coordinate_system="opencv", meters_per_unit=1)
+        if any(row.get(key, value) != value for key, value in expected.items()):
+            raise ValueError(f"Unsupported view layout or camera convention in {self.index}")
         if len({v["camera"] for v in frames}) != self.views:
             raise ValueError(f"Repeated camera in {self.index}")
         if len({v["frame"] for v in frames}) != self.views:
@@ -128,23 +148,30 @@ def audit(root: Path) -> dict:
     for n in (8, 16):
         for split in SPLITS:
             data = MultiView(root, n, split, 224)
-            counts[data.index.stem] = len(data)
+            counts[f"mv{n}_{split}"] = len(data)
             with data.index.open("rb") as stream:
                 for line_no, line in enumerate(stream, 1):
                     try:
                         row = data._row(line)
                         keys = [("tile", row["tile"])]
+                        source = row.get("dataset", row["scene"])
+                        if source.startswith("whu_area"):
+                            source = "whu_omvs"
                         for v in row["views"]:
                             path = _image(data.root, v["image"])
-                            if not path.is_file():
+                            info = path.stat()
+                            if not stat.S_ISREG(info.st_mode):
                                 raise FileNotFoundError(path)
                             keys.append(("camera", v["camera"]))
-                            keys.append(("image", path))
+                            # MV-16 and MV-8 can alias the same file through a directory symlink.
+                            if owners.setdefault(("image", info.st_dev, info.st_ino), split) != split:
+                                raise ValueError(f"Split leakage {path}")
                             if "original" in v:
                                 keys.append(("original", v["original"]))
                             if "crop" in v:
                                 x, y, side = v["crop"]
-                                if min(x, y) < 0 or side <= 0 or x + side > 768 or y + side > 384:
+                                width, height = SOURCE_SIZES.get(source, (768, 384))
+                                if min(x, y) < 0 or side <= 0 or x + side > width or y + side > height:
                                     raise ValueError("Crop out of bounds")
                         for kind, value in keys:
                             key = (row["scene"], kind, value)

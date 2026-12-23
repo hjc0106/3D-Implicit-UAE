@@ -1,4 +1,4 @@
-"""V3 batches for the released 3DRAE training and latent statistics scripts."""
+"""NVS batches for the released 3DRAE training and latent statistics scripts."""
 
 import torch
 from torch.utils.data import DataLoader, Sampler, default_collate

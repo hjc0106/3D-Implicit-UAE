@@ -1,4 +1,4 @@
-"""Train, evaluate or run inference on the official V3 multi-view subsets."""
+"""Train, evaluate or run inference on the official V3/V4 multi-view subsets."""
 
 import argparse
 import json

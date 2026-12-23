@@ -1,4 +1,4 @@
-"""Run the upstream 3DRAE entry points with the unified V3 dataset."""
+"""Run the upstream 3DRAE entry points with the unified NVS dataset."""
 
 from __future__ import annotations
 
@@ -87,6 +87,7 @@ def _arguments(args, config_path):
 
 def _checkpoint_hooks(module, args, config):
     """Extend the native checkpoint while keeping upstream state keys intact."""
+    from uni3d.multiview.data import manifest_path
     from uni3d.multiview.engine import digest
 
     accumulation = int(config["training"].get("gradient_accumulation_steps", 1))
@@ -95,7 +96,7 @@ def _checkpoint_hooks(module, args, config):
         "seed": args.seed,
         "world_size": int(os.environ.get("WORLD_SIZE", 1)),
         "gradient_accumulation_steps": accumulation,
-        "train_sha256": digest(args.root / "subsets" / f"mv{args.views}_train.jsonl"),
+        "train_sha256": digest(manifest_path(args.root, args.views, "train")),
     }
     start_step = 0
     scaler_state = None
@@ -110,7 +111,7 @@ def _checkpoint_hooks(module, args, config):
             if changed:
                 raise ValueError(f"Checkpoint data mismatch: {', '.join(changed)}")
         else:
-            warnings.warn("Legacy checkpoint has no V3 data identity to verify")
+            warnings.warn("Legacy checkpoint has no training data identity to verify")
         start_step = int(state["step"]) * accumulation
         scaler_state = state.get("scaler")
         if args.precision == "fp16" and not scaler_state:

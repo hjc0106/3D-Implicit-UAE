@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 import unittest
 
 import torch
@@ -37,10 +39,10 @@ class ShardTest(unittest.TestCase):
                 self.assertEqual(remaining, stream[start:start + len(remaining)])
 
 
-ROOT = paths.CODES / "matrixcity-gs-standard/data/nvs_dataset_v3"
+ROOT = Path(os.environ.get("UNI3D_TEST_ROOT", paths.CODES / "matrixcity-gs-standard/data/nvs_dataset_v3"))
 
 
-@unittest.skipUnless(ROOT.is_dir() and paths.REPO_ROOTS["3drae"].is_dir(), "requires V3 and 3DRAE")
+@unittest.skipUnless(ROOT.is_dir() and paths.REPO_ROOTS["3drae"].is_dir(), "requires NVS data and 3DRAE")
 class RealBatchTest(unittest.TestCase):
     def loader(self, stage, views=8, start=0):
         return build_loader({}, 0, 3, 17, 0, root=ROOT, views=views, stage=stage, start_step=start)[0]

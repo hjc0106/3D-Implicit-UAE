@@ -10,6 +10,7 @@ import torch
 import torch.distributed as dist
 
 from uni3d import paths
+from uni3d.multiview.data import manifest_path
 from uni3d.multiview import engine, oneworld
 from .ow_data import WEIGHTS, loader
 
@@ -54,7 +55,7 @@ def _main(upstream, a, options, local_lpips):
             '    if main_process:\n        save_checkpoint(output_dir / "final.pt"')
     namespace = dict(vars(upstream), parse_args=lambda: options, LPIPS=local_lpips,
                      experiment=a, v3_loader=loader, release=WEIGHTS / "OneWorld/rae.json")
-    exec(compile(source, "<OneWorld train_rae.main adapted for V3>", "exec"), namespace)
+    exec(compile(source, "<OneWorld train_rae.main adapted for NVS>", "exec"), namespace)
     return namespace["main"]
 
 
@@ -80,7 +81,7 @@ def train(a):
         options = train_rae.parse_args()
     # The native contract advertises model capacity (8+8) to both v19 readers.
     options.v3_context_views = options.v3_heldout_views = a.views // 2
-    options.v3_train_sha256 = engine.digest(a.root / "subsets" / f"mv{a.views}_train.jsonl")
+    options.v3_train_sha256 = engine.digest(manifest_path(a.root, a.views, "train"))
     if a.resume:
         previous = torch.load(a.resume, map_location="meta", mmap=True, weights_only=True)
         for key in ("v3_context_views", "v3_train_sha256", "seed", "batch_size"):

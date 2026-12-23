@@ -14,6 +14,17 @@
 +SOURCE_STEP = v3_source_step
  CAMERA_CFG = 2.0
  TEXT_CFG = 3.0
+@@ -899,8 +899,8 @@
+                     "stage_histogram": list(stage_histogram),
+                     "generator_loss_channels": (
+-                        "3dgs_render_reencoded_views1_to7_all1056"
++                        f"3dgs_render_reencoded_views1_to{VIEWS - 1}_all1056"
+                     ),
+                     "fake_score_loss_channels": (
+-                        "3dgs_render_reencoded_views1_to7_all1056"
++                        f"3dgs_render_reencoded_views1_to{VIEWS - 1}_all1056"
+                     ),
+                     "conditioning_modes": {
 @@ -1015,6 +1015,4 @@
      device = torch.device("cuda", local_rank)
      main_process = rank == 0
@@ -87,6 +98,17 @@
 +                       rank, world_size, args.batch_size)
  
      flow_shift = dynamic_timestep_shift(
+@@ -1228,7 +1186,7 @@
+         print(
+             f"student_sigmas={[round(float(value), 6) for value in student_sigmas]} "
+-            f"shift={flow_shift:.6f} source=100K_EMA real_score=frozen "
+-            "generator_loss=3DGS_render_reencoded_views1..7_all1056 "
+-            "fake_loss=3DGS_render_reencoded_views1..7_all1056",
++            f"shift={flow_shift:.6f} source=MDF_EMA_step_{SOURCE_STEP} real_score=frozen "
++            f"generator_loss=3DGS_render_reencoded_views1..{VIEWS - 1}_all1056 "
++            f"fake_loss=3DGS_render_reencoded_views1..{VIEWS - 1}_all1056",
+             flush=True,
+         )
 @@ -1277,5 +1235,5 @@
              _captions,
          ) = loader_batch

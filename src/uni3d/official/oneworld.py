@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import torch
 from uni3d import paths
+from uni3d.multiview.data import manifest_path
 from .native import local_lpips, wrap_decoder
 from .ow_data import WEIGHTS, loader
 
@@ -23,7 +24,7 @@ def latest(folder):
 
 
 def load_release(model, projector):
-    """Optional warm start from the merged release, matching the V3 context count."""
+    """Optional warm start from the merged release, matching the selected context count."""
     from safetensors import safe_open
     with safe_open(WEIGHTS / "OneWorld/model.safetensors", framework="pt") as archive:
         with torch.no_grad():
@@ -48,7 +49,8 @@ def native_module(a, name, source_step=None):
     ).stdout
     module = ModuleType(name)
     module.__file__ = str(original)
-    vars(module).update(v3_views=a.views // 2, v3_loader=partial(loader, a),
+    version = 4 if manifest_path(a.root, a.views, "train").name == "train.jsonl" else 3
+    vars(module).update(dataset_version=version, v3_views=a.views // 2, v3_loader=partial(loader, a),
                         v3_seed=a.seed, v3_pretrained=a.pretrained, v3_source_step=source_step,
                         local_lpips=local_lpips, load_release=load_release, v3_wrap_decoder=wrap_decoder)
     exec(compile(source, str(diff.with_suffix(".adapted.py")), "exec"), vars(module))

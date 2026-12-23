@@ -60,8 +60,8 @@
 -            "dataset": "re10k_nvs_refined",
 -            "data_mix": "equal_nvs_refined_and_re10k",
 -            "views": 8,
-+            "dataset": "nvs_dataset_v3",
-+            "data_mix": "V3 train",
++            "dataset": f"nvs_dataset_v{dataset_version}",
++            "data_mix": f"V{dataset_version} train",
 +            "views": VIEWS,
              "condition_views": 1,
              "batch_per_gpu": args.batch_size,
@@ -141,7 +141,7 @@
          print(
              f"contract: resolutions={TRAIN_RESOLUTIONS} | "
 -            "latent=RAE-1056 | E1->E8(1->7) | V=8 gap=[1,128] | "
-+            f"latent=RAE-1056 | V3 context={VIEWS} | "
++            f"latent=RAE-1056 | V{dataset_version} context={VIEWS} | "
              "prediction=x0 | target/ref normalization | "
              "weight=min(1/sigma^2,100) | resolution-aware shift",
 @@ -743,6 +724,6 @@
@@ -168,6 +168,6 @@
 -        if c2w.shape[1] != 16 or images.shape[1] != 8:
 -            raise RuntimeError("training requires E8 RGB plus all 16 RAE cameras")
 +        if c2w.shape[1] != 2 * VIEWS or images.shape[1] != VIEWS:
-+            raise RuntimeError("training requires context RGB and all V3 cameras")
++            raise RuntimeError("training requires context RGB and all input cameras")
          (images, c2w, intrinsics, _, camera_valid,
           camera_scale) = prepare_camera_batch(

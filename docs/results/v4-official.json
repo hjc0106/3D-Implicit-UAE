@@ -1,0 +1,110 @@
+[
+  {
+    "model": "3drae",
+    "views": 8,
+    "train_sha256": "c572c7dc74d8f4e8c4c6fe6f98f17d8ad901e537aaf4656cfaf3a1cee232a52d",
+    "seed": 42,
+    "stats_samples": 4,
+    "stage1": {
+      "world_size": 2,
+      "val": 19.29244899749756,
+      "test": 18.368799209594727,
+      "max_pixel_error": 0
+    },
+    "stage2": {
+      "world_size": 2,
+      "val": 15.442756652832031,
+      "test": 11.77876799447196,
+      "max_pixel_error": 0
+    }
+  },
+  {
+    "model": "3drae",
+    "views": 16,
+    "train_sha256": "0f365d1eeb04dcc56a7f6f545549db6f2fcfc3b6f81a98302c7217eb45e0e7cf",
+    "seed": 42,
+    "stats_samples": 4,
+    "stage1": {
+      "world_size": 2,
+      "val": 14.242297530174255,
+      "test": 23.70007300376892,
+      "max_pixel_error": 0
+    },
+    "stage2": {
+      "world_size": 2,
+      "val": 13.422212155659993,
+      "test": 12.081448618570963,
+      "max_pixel_error": 0
+    }
+  },
+  {
+    "model": "oneworld",
+    "views": 8,
+    "train_sha256": "c572c7dc74d8f4e8c4c6fe6f98f17d8ad901e537aaf4656cfaf3a1cee232a52d",
+    "seed": 42,
+    "stats_samples": 4,
+    "stage1": {
+      "world_size": 2,
+      "step": 2,
+      "val": 12.804498195648193,
+      "test": 11.606814622879028,
+      "max_pixel_error": 0
+    },
+    "stage2": {
+      "world_size": 2,
+      "step": 1,
+      "val": 13.062186786106654,
+      "test": 9.865544591631208,
+      "max_pixel_error": 0
+    },
+    "stage3": {
+      "world_size": 2,
+      "step": 2,
+      "val": 14.936627524239677,
+      "test": 12.880902017865862,
+      "max_pixel_error": 0
+    },
+    "stage4": {
+      "world_size": 2,
+      "step": 5,
+      "val": 14.497338158743721,
+      "test": 12.75765882219587,
+      "max_pixel_error": 0
+    }
+  },
+  {
+    "model": "oneworld",
+    "views": 16,
+    "train_sha256": "0f365d1eeb04dcc56a7f6f545549db6f2fcfc3b6f81a98302c7217eb45e0e7cf",
+    "seed": 42,
+    "stats_samples": 4,
+    "stage1": {
+      "world_size": 2,
+      "step": 2,
+      "val": 14.411426544189453,
+      "test": 22.557620763778687,
+      "max_pixel_error": 0
+    },
+    "stage2": {
+      "world_size": 2,
+      "step": 1,
+      "val": 12.035868263244629,
+      "test": 21.72665850321452,
+      "max_pixel_error": 0
+    },
+    "stage3": {
+      "world_size": 2,
+      "step": 2,
+      "val": 12.07291768391927,
+      "test": 16.48079344431559,
+      "max_pixel_error": 0
+    },
+    "stage4": {
+      "world_size": 2,
+      "step": 5,
+      "val": 12.071944491068523,
+      "test": 16.595502217610676,
+      "max_pixel_error": 0
+    }
+  }
+]

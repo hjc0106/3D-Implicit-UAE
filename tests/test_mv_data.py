@@ -91,3 +91,51 @@ class MultiViewTest(unittest.TestCase):
                 torch.testing.assert_close(sample["c2w"], original["c2w"].flip(0))
                 torch.testing.assert_close(sample["ray_reference"], original["c2w"][:n // 2],
                                            atol=0, rtol=0)
+
+    def make_v4(self):
+        subsets = self.root / "subsets"
+        for n in (8, 16):
+            folder = subsets / f"mv{n}"
+            folder.mkdir()
+            if n == 8:
+                (self.root / "images").rename(folder / "images")
+            else:
+                (folder / "images").symlink_to("../mv8/images", target_is_directory=True)
+            for split in ("train", "val", "test"):
+                old = subsets / f"mv{n}_{split}.jsonl"
+                row = json.loads(old.read_text())
+                row.update(scene="matrixcity", dataset="matrixcity", num_views=n,
+                           num_references=n // 2, num_targets=n // 2,
+                           coordinate_system="opencv", meters_per_unit=1)
+                for view in row["views"]:
+                    view.update(image=f"subsets/mv{n}/images/{split}.png", crop=[1105, 332, 479])
+                (folder / f"{split}.jsonl").write_text(json.dumps(row))
+                old.unlink()
+
+    def test_v4_shared_pool(self):
+        self.make_v4()
+        self.assertEqual(audit(self.root), {
+            f"mv{n}_{split}": 1 for n in (8, 16) for split in ("train", "val", "test")
+        })
+        index = self.root / "subsets/mv16/test.jsonl"
+        index.write_text(index.read_text().replace("images/test.png", "images/train.png"))
+        with self.assertRaisesRegex(ValueError, "Split leakage"):
+            audit(self.root)
+
+    def test_v4_validation(self):
+        self.make_v4()
+        index = self.root / "subsets/mv8/train.jsonl"
+        original = json.loads(index.read_text())
+        for key, value in (("coordinate_system", "opengl"), ("meters_per_unit", 100),
+                           ("num_references", 1)):
+            index.write_text(json.dumps(dict(original, **{key: value})))
+            with self.assertRaisesRegex(ValueError, "Unsupported view layout"):
+                audit(self.root)
+        original["views"][0]["crop"] = [1800, 0, 200]
+        index.write_text(json.dumps(original))
+        with self.assertRaisesRegex(ValueError, "Crop out of bounds"):
+            audit(self.root)
+        original["views"][0]["image"] = "subsets/mv8/images/../train.png"
+        index.write_text(json.dumps(original))
+        with self.assertRaisesRegex(ValueError, "Invalid image path"):
+            MultiView(self.root, 8, "train", 32)[0]
